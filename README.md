@@ -9,7 +9,7 @@ Le projet vise le disque européen SLES-54541 PAL 1.02 pour PPSSPP sur iOS en mo
 - Dans Codex Cloud, le test sur ISO synthétique et la compilation PSP de l'exemple ont réussi. PPSSPP 1.20.4 sous Linux en mode interpréteur a exécuté les 60 itérations attendues et signalé `result=main_loop`.
 - L'analyse privée du disque confirme les 460 fichiers, la taille de l'exécutable et les bornes ELF du profil. Le segment chargeable contient une section `.vutext` après `.text`. Pour la traduction EE initiale, le microcode reste dans les données invitées. Les sections DVP non chargeables sont recensées séparément.
 - La compilation Linux expérimentale démarre le jeu et passe l'initialisation du noyau (`_InitSys`) et du bus SIF via les modèles PS2RC. Une adaptation privée de la lecture CD/DVD permet au jeu de parcourir ses secteurs ISO9660. Le jeu détecte une manette et initialise une carte mémoire de test. Les sauvegardes restent à valider en jeu.
-- Le module IOP du système de fichiers RenderWare est recompilé depuis le disque dans l'espace privé. Il démarre, enregistre son serveur RPC et répond au premier appel d'initialisation. Le jeu confirme l'installation du système de fichiers et atteint la configuration vidéo PAL avec des transferts GIF et VIF. Les appels indirects et le rendu restent en cours de validation avant la boucle principale.
+- Le module IOP du système de fichiers RenderWare est recompilé depuis le disque dans l'espace privé. Il répond aux premiers appels RPC et le prototype transfère les données et signale la fin de lecture au programme PS2. Une première ressource est lue. Le jeu configure le mode PAL et lance des transferts GIF et VIF. L'affichage du menu et la boucle principale restent à valider.
 
 ## Analyse privée sur Codex Cloud
 

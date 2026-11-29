@@ -1,6 +1,6 @@
 # Portage expérimental PS2 → PSP
 
-Le projet vise le disque européen SLES-54541 PAL 1.02 pour PPSSPP sur iOS en mode interpréteur. Le premier jalon est de faire démarrer l'exécutable d'origine dans le runtime Linux de PS2RC et de relever le premier blocage.
+Le projet vise le disque européen SLES-54541 PAL 1.02 pour PPSSPP sur iOS en mode interpréteur. Le prototype Linux démarre l'exécutable PS2 et atteint les mises à jour de la première scène en mode sans affichage.
 
 ## État des essais
 
@@ -9,8 +9,9 @@ Le projet vise le disque européen SLES-54541 PAL 1.02 pour PPSSPP sur iOS en mo
 - Dans Codex Cloud, le test sur ISO synthétique et la compilation PSP de l'exemple ont réussi. PPSSPP 1.20.4 sous Linux en mode interpréteur a exécuté les 60 itérations attendues et signalé `result=main_loop`.
 - L'analyse privée du disque confirme les 460 fichiers, la taille de l'exécutable et les bornes ELF du profil. Le segment chargeable contient une section `.vutext` après `.text`. Pour la traduction EE initiale, le microcode reste dans les données invitées. Les sections DVP non chargeables sont recensées séparément.
 - La compilation Linux expérimentale démarre le jeu et passe l'initialisation du noyau (`_InitSys`) et du bus SIF via les modèles PS2RC. Une adaptation privée de la lecture CD/DVD permet au jeu de parcourir ses secteurs ISO9660. Le jeu détecte une manette et initialise une carte mémoire de test. Les sauvegardes restent à valider en jeu.
-- Le module IOP du système de fichiers RenderWare est recompilé depuis le disque dans l'espace privé. Il répond aux premiers appels RPC et le prototype transfère les données et signale la fin de lecture au programme PS2. Une première ressource est lue. Le jeu configure le mode PAL et lance des transferts GIF et VIF. L'affichage du menu et la boucle principale restent à valider.
-- Le prototype Linux relie le module audio à un modèle SPU2 et fait avancer ses minuteries avec le temps virtuel. Après adaptation de l'interruption du compteur matériel EE, un essai avec des entrées simulées a chargé le premier ensemble de ressources RenderWare et de l'interface. Le rendu visible, le son et le fonctionnement sur PSP restent à valider.
+- Le module IOP du système de fichiers RenderWare est recompilé depuis le disque dans l'espace privé. Il répond aux appels RPC testés. Le prototype transfère les données et signale la fin de lecture au programme PS2. Le jeu configure le mode PAL et lance des transferts GIF et VIF.
+- Le prototype Linux relie le module audio à un modèle SPU2 et fait avancer ses minuteries avec le temps virtuel. Après adaptation de l'interruption du compteur matériel EE, le jeu a chargé les ressources de l'interface, les scripts de démarrage et la première carte.
+- Un essai privé borné à 60 secondes virtuelles a compté 2 078 appels à la routine de mise à jour de la scène et confirmé que le jeu lisait des pressions simulées pendant cette phase. La réaction visible aux commandes, le rendu, la sortie audio et le fonctionnement sur PSP restent à valider.
 
 ## Analyse privée sur Codex Cloud
 

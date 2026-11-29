@@ -1,0 +1,56 @@
+name: Reconnaissance PS2 sur données synthétiques
+
+on:
+  push:
+    paths:
+      - '.github/workflows/recon.yml'
+      - 'packs/**'
+      - 'tests/**'
+      - 'tools/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    container: ghcr.io/pspdev/pspdev@sha256:ee385df3aa783189d5a033af5eb1d4a9cdd93718fb8bf652ec7bb48e54038a8b
+    timeout-minutes: 15
+    env:
+      PS2RC_COMMIT: 8cd56bb6feee32f963d6e430ff0eda85565d1005
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install the toolchain dependencies
+        run: |
+          apk add --no-cache bash git make gcc g++ musl-dev libucontext-dev zlib-dev python3 util-linux
+          python3 -m venv /opt/venv
+          /opt/venv/bin/pip install pyelftools==0.32
+          echo /opt/venv/bin >> "$GITHUB_PATH"
+      - name: Fetch PS2RC and assemble the public example
+        run: |
+          git clone https://github.com/SandstoneDev/PS2RC.git upstream
+          git -C upstream checkout --detach "$PS2RC_COMMIT"
+          cd upstream
+          bash games/example/build_elf.sh
+      - name: Check ISO analysis, extraction and Linux boot
+        run: |
+          export PS2RC_ROOT="$PWD/upstream"
+          export PYTHONPATH="$PWD:$PS2RC_ROOT"
+          export EXAMPLE_ELF="$PS2RC_ROOT/build/example/disc/EXAMPLE.ELF"
+          python3 tests/check_recon.py -v
+      - name: Package the PS2RC public example for PPSSPP
+        run: |
+          cd upstream
+          python3 ps2rc/pipeline/translate.py --pack example
+          SPLASH=0 bash mk/build.sh --pack example psp 2
+          python3 ps2rc/pipeline/stage.py --pack example --out build/PS2RC_EXAMPLE --cfg max_frames=120 --cfg results=1
+          cp LICENSE NOTICE.md build/PS2RC_EXAMPLE/
+          printf '%s\n' 'Based on PS2RC by SandstoneDev' 'https://github.com/SandstoneDev/PS2RC' 'Community: https://discord.gg/wV8x46ZTDu' > build/PS2RC_EXAMPLE/README.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: PS2RC-public-example-PPSSPP
+          path: upstream/build/PS2RC_EXAMPLE/
+          if-no-files-found: error

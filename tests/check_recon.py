@@ -1,0 +1,90 @@
+"""Integration check using the public PS2RC example instead of a retail game."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+
+from ps2rc.convert.disc import DiscFile, SECTOR, synthetic_meta
+from ps2rc.pack import Pack
+
+from tools.recon import host_test, instruction_summary, prepare
+
+
+EXAMPLE_ELF = Path(os.environ["EXAMPLE_ELF"])
+
+
+def write_image(path, elf, version="1.02"):
+    cfg = f"BOOT2 = cdrom0:\\SLES_545.41;1\r\nVER = {version}\r\nVMODE = PAL\r\n"
+    files = [(24, "SYSTEM.CNF", cfg.encode("ascii")), (25, "SLES_545.41", elf)]
+    last = 25 + (len(elf) + SECTOR - 1) // SECTOR
+    image = bytearray(last * SECTOR)
+    rows = [DiscFile(lsn, len(data), name, name) for lsn, name, data in files]
+    meta = synthetic_meta(rows, {"volume_space": last})
+    image[:len(meta)] = meta
+    for lsn, _, data in files:
+        image[lsn * SECTOR:lsn * SECTOR + len(data)] = data
+    path.write_bytes(image)
+
+
+class ReconTest(unittest.TestCase):
+    def test_analysis_and_extraction(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            iso = work / "synthetic.iso"
+            elf = EXAMPLE_ELF.read_bytes()
+            write_image(iso, elf)
+            pack = prepare(iso, work, extract=True)
+            self.assertIsInstance(pack, Path)
+            report = json.loads((work / "recon.json").read_text())
+            self.assertEqual(report["identity"]["file_count"], 2)
+            self.assertEqual(report["elf"]["code"], [0x100000, 0x108000])
+            self.assertEqual(report["elf"]["data_end"], 0x109000)
+            self.assertEqual(report["elf"]["bss_end"], 0x10A000)
+            self.assertEqual(report["elf"]["load_segments"], 1)
+            self.assertFalse(report["previous_observations"]["file_count"]["matches"])
+            self.assertGreater(report["instructions"]["mnemonics"]["syscall"], 0)
+            self.assertEqual((work / "disc/SLES_545.41").read_bytes(), elf)
+            self.assertEqual((work / "iso_meta.bin").stat().st_size, 24 * SECTOR)
+            self.assertIn(f"25 {len(elf)} SLES_545.41 SLES_545.41", (work / "discmap.txt").read_text())
+            self.assertEqual(Pack(str(pack)).get("verify.elf_sha256"), hashlib.sha256(elf).hexdigest())
+            self.assertEqual(Pack(str(pack)).get("memory.code"), [0x100000, 0x108000])
+
+    def test_other_edition_is_rejected_before_extraction(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            iso = work / "synthetic.iso"
+            write_image(iso, EXAMPLE_ELF.read_bytes(), version="1.00")
+            with self.assertRaisesRegex(ValueError, "Édition inattendue"):
+                prepare(iso, work, extract=True)
+            self.assertFalse((work / "disc").exists())
+
+    def test_instruction_hints(self):
+        words = (0x24030004, 0x0000000C, 0x3C02B200)  # addiu v1,zero,4; syscall; lui v0,0xB200
+        code = b"".join(word.to_bytes(4, "little") for word in words)
+        summary = instruction_summary(code, 0x100000)
+        self.assertEqual(summary["syscalls_by_preceding_v1_immediate"], {"4": [0x100004]})
+        self.assertEqual(summary["hardware_lui_candidates"], {"GS registers": [0x100008]})
+
+    def test_host_pipeline(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            iso = work / "synthetic.iso"
+            write_image(iso, EXAMPLE_ELF.read_bytes())
+            pack = prepare(iso, work, extract=True)
+            # The example already has known hooks. These stand-ins never enter the Xena profile.
+            example_pack = Path(os.environ["PS2RC_ROOT"]) / "games/example"
+            (pack / "hooks.def").write_bytes((example_pack / "hooks.def").read_bytes())
+            profile = pack / "pack.toml"
+            profile.write_text(profile.read_text().replace('main_loop = ""', 'main_loop = "example_frame"'))
+            host_test(work, pack, jobs=2)
+            boot = (work / "boot.log").read_text()
+            self.assertIn("MILESTONE example_frame", boot)
+            self.assertIn("state 90afa006 000006ea c069b4d7 00011242 fffff8da", boot)
+            self.assertIn("alias check: 0", boot)
+            self.assertIn("code-region hole check: 0 words changed", boot)
+
+
+if __name__ == "__main__":
+    unittest.main()

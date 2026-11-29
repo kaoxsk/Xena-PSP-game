@@ -1,0 +1,41 @@
+format = 1
+
+[id]
+serial = "SLES-54541"
+version = "1.02"
+region = "PAL"
+boot_elf = "SLES_545.41"
+psp_title = "SLES-54541 (PS2RC)"
+
+[verify]
+elf_size = 2408868
+# Taille et disposition provisoires. L'outil de reconnaissance génère
+# une copie privée du profil avec les valeurs mesurées et le SHA-256.
+
+[memory]
+code = [0x00100000, 0x0025C880]
+data_end = 0x00346B09
+bss_end = 0x004342D8
+ram_end_psp = 0x01C00000
+
+[runtime]
+main_loop = ""
+cfg = "ps2rc.cfg"
+psp_module = "PS2RC_54541"
+
+[translate]
+variant = "v0"
+unit = "main"
+
+[build]
+translation = "{work}/trans"
+hooks = "hooks.def"
+pkg_out = "{work}/psp"
+
+[run]
+disc = "{work}/disc"
+discmap = "{work}/discmap.txt"
+out = "{work}/runs"
+
+[stage]
+files = []

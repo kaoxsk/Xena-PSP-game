@@ -1,0 +1,17 @@
+__pycache__/
+.pytest_cache/
+.venv/
+upstream/
+work/
+*.iso
+*.ISO
+*.elf
+*.ELF
+*.irx
+*.IRX
+*.PBP
+*.pbp
+*.prx
+*.o
+local.toml
+pack.local.toml

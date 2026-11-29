@@ -265,12 +265,19 @@ def host_test(work, pack, jobs):
                     raise
             if status:
                 raise ValueError(f"L'étape {stage} a échoué (code {status}). Voir {stage}.log.")
-    # At this pin, mk/run_host.sh prints the guest status and returns grep's status.
+    check_host_boot(work)
+
+
+def check_host_boot(work):
+    # mk/run_host.sh returns grep's status, and the harness can exit 0 on a time limit.
     boot_log = (work / "boot.log").read_text(encoding="utf-8", errors="replace")
-    if not re.search(r"(?m)^exit code 0,", boot_log):
-        raise ValueError("Le programme invité a échoué. Voir boot.log et runs/host_first.log.")
     if re.search(r"(?m)^FATAL\b", boot_log):
         raise ValueError("Le runtime a signalé un blocage. Voir runs/host_first.log.")
+    if not re.search(r"(?m)^exit code 0,", boot_log):
+        raise ValueError("Le programme invité a échoué. Voir boot.log et runs/host_first.log.")
+    run_log = (work / "runs" / "host_first.log").read_text(encoding="utf-8", errors="replace")
+    if not re.search(r"(?m)^(guest Exit\(0\)|main-loop iterations \(.*? calls\): [1-9][0-9]*)$", run_log):
+        raise ValueError("Aucun jalon de démarrage confirmé. Voir boot.log et runs/host_first.log.")
 
 
 def main():

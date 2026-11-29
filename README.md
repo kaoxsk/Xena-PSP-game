@@ -8,6 +8,7 @@ Le projet vise le disque européen SLES-54541 PAL 1.02 pour PPSSPP sur iOS en mo
 - Le [workflow de reconnaissance](https://github.com/kaoxsk/Xena-PSP-game/actions/workflows/recon.yml) fabrique sa propre ISO de test avec l'exemple public. Il vérifie l'analyse, l'extraction, le profil généré et le démarrage Linux. Son artefact PPSSPP contient l'exemple public.
 - Dans Codex Cloud, le test sur ISO synthétique et la compilation PSP de l'exemple ont réussi. PPSSPP 1.20.4 sous Linux en mode interpréteur a exécuté les 60 itérations attendues et signalé `result=main_loop`.
 - L'analyse privée du disque confirme les 460 fichiers, la taille de l'exécutable et les bornes ELF du profil. Le segment chargeable contient une section `.vutext` après `.text`. Pour la traduction EE initiale, le microcode reste dans les données invitées. Les sections DVP non chargeables sont recensées séparément.
+- La première compilation Linux du disque analysé a réussi. Le lancement atteint `SetupThread` et `SetupHeap`, puis boucle sur `FindAddress` jusqu'à la limite de temps. Un essai d'appel au gestionnaire invité enregistré réduit les appels répétés, mais reste dans l'initialisation et révèle des accès hors de la fenêtre RAM PSP. La boucle principale du jeu reste à atteindre.
 
 ## Analyse privée sur Codex Cloud
 

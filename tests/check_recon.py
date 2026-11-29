@@ -9,7 +9,7 @@ import unittest
 from ps2rc.convert.disc import DiscFile, SECTOR, synthetic_meta
 from ps2rc.pack import Pack
 
-from tools.recon import DVP_OVERLAY_TYPE, executable_section_kind, host_test, instruction_summary, prepare
+from tools.recon import DVP_OVERLAY_TYPE, check_host_boot, executable_section_kind, host_test, instruction_summary, prepare
 
 
 EXAMPLE_ELF = Path(os.environ["EXAMPLE_ELF"])
@@ -29,6 +29,15 @@ def write_image(path, elf, version="1.02"):
 
 
 class ReconTest(unittest.TestCase):
+    def test_host_time_limit_is_not_a_boot_milestone(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            (work / "boot.log").write_text("exit code 0, wall 30 s, log 200 bytes\nhost time limit reached (30 s)\n")
+            (work / "runs").mkdir()
+            (work / "runs/host_first.log").write_text("main-loop iterations (0xFFFFFFFF calls): 0\n")
+            with self.assertRaisesRegex(ValueError, "Aucun jalon de démarrage"):
+                check_host_boot(work)
+
     def test_vector_sections_are_distinguished_from_ee_code(self):
         class Section(dict):
             pass

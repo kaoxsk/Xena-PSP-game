@@ -12,6 +12,7 @@ Le projet vise le disque européen SLES-54541 PAL 1.02 pour PPSSPP sur iOS en mo
 - Le module IOP du système de fichiers RenderWare est recompilé depuis le disque dans l'espace privé. Il répond aux appels RPC testés. Le prototype transfère les données et signale la fin de lecture au programme PS2. Le jeu configure le mode PAL et lance des transferts GIF et VIF.
 - Le prototype Linux relie le module audio à un modèle SPU2 et fait avancer ses minuteries avec le temps virtuel. Après adaptation de l'interruption du compteur matériel EE, le jeu a chargé les ressources de l'interface, les scripts de démarrage et la première carte.
 - Un essai privé borné à 60 secondes virtuelles a compté 2 078 appels à la routine de mise à jour de la scène et confirmé que le jeu lisait des pressions simulées pendant cette phase. La réaction visible aux commandes, le rendu, la sortie audio et le fonctionnement sur PSP restent à valider.
+- L'échantillonnage des transferts graphiques a trouvé des écritures de sommets directement adressées au GS ainsi que des commandes VIF1 de chargement de microcode et de données. Les paquets directs donnent un point de départ pour les premiers essais de rendu. Le modèle matériel Linux termine actuellement les transferts sans dessiner leur contenu.
 
 ## Analyse privée sur Codex Cloud
 

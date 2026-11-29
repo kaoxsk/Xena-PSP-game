@@ -1,0 +1,33 @@
+name: PSP toolchain validation
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/psp.yml'
+permissions:
+  contents: read
+jobs:
+  example:
+    runs-on: ubuntu-latest
+    container: ghcr.io/pspdev/pspdev:latest
+    timeout-minutes: 30
+    steps:
+      - name: Install dependencies
+        run: |
+          apk add --no-cache bash git make gcc g++ musl-dev libucontext-dev zlib-dev python3
+          python3 -m venv /opt/venv
+          /opt/venv/bin/pip install pytest pyelftools
+      - name: Fetch pinned upstream
+        run: |
+          git clone https://github.com/SandstoneDev/PS2RC.git upstream
+          cd upstream
+          git checkout 8cd56bb6feee32f963d6e430ff0eda85565d1005
+      - name: Translate and build example
+        run: |
+          export PATH=/opt/venv/bin:$PATH
+          cd upstream
+          bash games/example/build_elf.sh
+          python3 ps2rc/pipeline/translate.py --pack example
+          bash mk/build.sh --pack example host
+          bash mk/run_host.sh --pack example
+          bash mk/build.sh --pack example psp

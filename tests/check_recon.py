@@ -9,7 +9,7 @@ import unittest
 from ps2rc.convert.disc import DiscFile, SECTOR, synthetic_meta
 from ps2rc.pack import Pack
 
-from tools.recon import host_test, instruction_summary, prepare
+from tools.recon import DVP_OVERLAY_TYPE, executable_section_kind, host_test, instruction_summary, prepare
 
 
 EXAMPLE_ELF = Path(os.environ["EXAMPLE_ELF"])
@@ -29,6 +29,21 @@ def write_image(path, elf, version="1.02"):
 
 
 class ReconTest(unittest.TestCase):
+    def test_vector_sections_are_distinguished_from_ee_code(self):
+        class Section(dict):
+            pass
+
+        segment = {"p_vaddr": 0x100000, "p_offset": 0x1000, "p_filesz": 0x9000}
+        vu = Section(sh_addr=0x108000, sh_offset=0x9000, sh_size=0x80, sh_flags=6, sh_type="SHT_PROGBITS")
+        vu.name = ".vutext"
+        self.assertEqual(executable_section_kind(vu, segment, 0x108000), "vu_microcode")
+        self.assertEqual(executable_section_kind(vu, segment, 0x108080), "unknown")
+        overlay = Section(sh_addr=0, sh_offset=0xA000, sh_size=0x80, sh_flags=5, sh_type=DVP_OVERLAY_TYPE)
+        overlay.name = ".DVP.overlay.synthetic"
+        self.assertEqual(executable_section_kind(overlay, segment, 0x108000), "vu_overlay")
+        overlay["sh_flags"] |= 2
+        self.assertEqual(executable_section_kind(overlay, segment, 0x108000), "unknown")
+
     def test_analysis_and_extraction(self):
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)

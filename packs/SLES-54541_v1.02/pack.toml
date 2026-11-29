@@ -9,7 +9,7 @@ psp_title = "SLES-54541 (PS2RC)"
 
 [verify]
 elf_size = 2408868
-# Taille et disposition provisoires. L'outil de reconnaissance génère
+# Taille et disposition vérifiées sur le disque analysé. L'outil génère
 # une copie privée du profil avec les valeurs mesurées et le SHA-256.
 
 [memory]

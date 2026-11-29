@@ -37,6 +37,26 @@ HARDWARE_REGIONS = {
     0x1000: "EE MMIO", 0x1100: "VU memory", 0x1200: "GS registers",
     0x1C00: "IOP RAM", 0x1F80: "IOP MMIO", 0x7000: "EE scratchpad",
 }
+# SHT_DVP_OVERLAY is a processor-specific section type used by GNU DVP tools.
+DVP_OVERLAY_TYPE = 0x7FFFF421
+
+
+def executable_section_kind(section, segment, code_end):
+    address, offset, size = (section[key] for key in ("sh_addr", "sh_offset", "sh_size"))
+    if (
+        section.name == ".vutext" and section["sh_type"] == "SHT_PROGBITS"
+        and section["sh_flags"] & 2
+        and not (address | size) & 7
+        and code_end <= address < address + size <= segment["p_vaddr"] + segment["p_filesz"]
+        and offset - segment["p_offset"] == address - segment["p_vaddr"]
+    ):
+        return "vu_microcode"
+    if (
+        section.name.startswith(".DVP.overlay.") and section["sh_type"] == DVP_OVERLAY_TYPE
+        and not section["sh_flags"] & 2 and address == 0 and size % 8 == 0
+    ):
+        return "vu_overlay"
+    return "unknown"
 
 
 def elf_layout(data):
@@ -69,7 +89,8 @@ def elf_layout(data):
         "load_segments": len(segments), "code": [start, end],
         "data_end": base + filesz, "bss_end": base + memsz,
         "other_executable_sections": [
-            {"section": section.name, "address": section["sh_addr"], "size": section["sh_size"]}
+            {"section": section.name, "address": section["sh_addr"], "size": section["sh_size"],
+             "kind": executable_section_kind(section, segment, end)}
             for section in elf.iter_sections()
             if section.name != ".text" and section["sh_flags"] & 4 and section["sh_size"]
         ],
@@ -214,7 +235,7 @@ def prepare(iso, work, extract, profile_dir=PACK):
         }
         (work / "recon.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         if extract:
-            if layout["other_executable_sections"]:
+            if any(section["kind"] == "unknown" for section in layout["other_executable_sections"]):
                 raise ValueError("recon.json signale des sections exécutables supplémentaires à examiner.")
             extract_image(disc, work)
             return write_pack(work, template, profile_dir, identity, layout)

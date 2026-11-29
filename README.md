@@ -1,13 +1,13 @@
 # Portage expérimental PS2 → PSP
 
-Le projet vise le disque européen SLES-54541, version annoncée 1.02, pour PPSSPP sur iOS en mode interpréteur. Le profil public est provisoire. Le premier jalon est de faire démarrer l'exécutable d'origine dans le runtime Linux de PS2RC et de relever le premier blocage.
+Le projet vise le disque européen SLES-54541 PAL 1.02 pour PPSSPP sur iOS en mode interpréteur. Le premier jalon est de faire démarrer l'exécutable d'origine dans le runtime Linux de PS2RC et de relever le premier blocage.
 
 ## État des essais
 
 - Le [workflow PSP initial](https://github.com/kaoxsk/Xena-PSP-game/actions/runs/46281918973) a compilé et démarré l'exemple de PS2RC sous Linux, puis a produit son EBOOT.PBP.
 - Le [workflow de reconnaissance](https://github.com/kaoxsk/Xena-PSP-game/actions/workflows/recon.yml) fabrique sa propre ISO de test avec l'exemple public. Il vérifie l'analyse, l'extraction, le profil généré et le démarrage Linux. Son artefact PPSSPP contient l'exemple public.
 - Dans Codex Cloud, le test sur ISO synthétique et la compilation PSP de l'exemple ont réussi. PPSSPP 1.20.4 sous Linux en mode interpréteur a exécuté les 60 itérations attendues et signalé `result=main_loop`.
-- La compilation et le démarrage du jeu restent à valider sur un exemplaire du disque. Les valeurs du pack public proviennent du relevé initial.
+- L'analyse privée du disque confirme les 460 fichiers, la taille de l'exécutable et les bornes ELF du profil. Le segment chargeable contient une section `.vutext` après `.text`. Pour la traduction EE initiale, le microcode reste dans les données invitées. Les sections DVP non chargeables sont recensées séparément.
 
 ## Analyse privée sur Codex Cloud
 
@@ -20,7 +20,7 @@ PYTHONPATH=/chemin/vers/PS2RC python3 tools/recon.py /chemin/prive/disque.iso \
 
 Sans option, le script écrit `recon.json`. Il confirme BOOT2, VER et VMODE, et compare les dimensions du fichier et de l'ELF avec le relevé initial. Il indique les instructions décodées, les indices d'appels système et d'accès matériels, les fichiers candidats IOP et Lua, les marqueurs ELF et les paquets VIF MPG plausibles. Une instruction peut être mal classée si la section code contient des données. Un nom, un motif ou un chargement d'adresse demande une vérification par désassemblage ou par trace d'exécution.
 
-Avec `--extract` et un nouveau dossier, le script extrait les fichiers, conserve les indices de secteurs pour le runtime et écrit un `pack.toml` privé fondé sur l'ELF mesuré, avec son SHA-256. Avec `--host`, il enchaîne sur la traduction exacte `v0`, la compilation Linux et un essai borné, avec des journaux privés. Le profil initial requiert une section `.text` et un seul segment chargeable. Une autre disposition appelle un examen du rapport avant traduction.
+Avec `--extract` et un nouveau dossier, le script extrait les fichiers, conserve les indices de secteurs pour le runtime et écrit un `pack.toml` privé fondé sur l'ELF mesuré, avec son SHA-256. Avec `--host`, il enchaîne sur la traduction exacte `v0`, la compilation Linux et un essai borné, avec des journaux privés. Le profil initial requiert une section `.text` et un seul segment chargeable. Une section exécutable supplémentaire non reconnue appelle un examen du rapport avant traduction.
 
 ## Décisions de portage à valider sur le disque
 

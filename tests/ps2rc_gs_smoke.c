@@ -2,6 +2,7 @@
 #include "hle.h"
 
 void hle_mem_write128(R5900Ctx *cpu, uint32_t address, const R5900Reg128 *value);
+void hle_gs_frame_end(void);
 
 static void gif(uint64_t low, uint64_t high)
 {
@@ -21,6 +22,16 @@ static uint64_t xy(unsigned x, unsigned y)
 
 void ps2rc_gs_smoke(void)
 {
+    /* Fill the first buffer with green. The pixel checks read the second frame. */
+    registers(6);
+    gif(1, 0x1a);
+    gif(UINT64_C(511) << 48 | UINT64_C(511) << 16, 0x40);
+    gif(0x8000ff00, 1);
+    gif(6, 0);
+    gif(xy(0, 0), 5);
+    gif(xy(512, 512), 5);
+    hle_gs_frame_end();
+
     registers(4);
     gif(UINT64_C(1) << 48, 0x50); /* PSMCT32, destination width 64 */
     gif(0, 0x51);

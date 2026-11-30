@@ -110,6 +110,7 @@ jobs:
           echo '661c098e6b7f7610171a57b7c533ce8bba6f2312b71e76d61e850461973eba21  ppsspp.AppImage' | sha256sum --check
           chmod +x ppsspp.AppImage
           ./ppsspp.AppImage --appimage-extract >/dev/null
+          sed -i 's/^SDL_AUDIODRIVER=.*/SDL_AUDIODRIVER=dummy/' squashfs-root/.env
           status=0
           timeout -k 2 25 xvfb-run -a ./squashfs-root/AppRun -i "$PWD/example/EBOOT.PBP" > ppsspp.log 2>&1 || status=$?
           if [[ $status != 0 && $status != 124 ]]; then

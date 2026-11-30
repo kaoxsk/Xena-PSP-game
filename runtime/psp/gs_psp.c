@@ -20,8 +20,8 @@ enum {
     WIDTH = 480, HEIGHT = 272, STRIDE = 512, GS_SIDE = 512,
     COLOR_BYTES = STRIDE * HEIGHT * 4, TEXTURE_PIXELS = 512 * 512, BATCH_SIZE = 384,
     LIST_VERTICES = 2048, LIST_BATCHES = 64,
-    HALF_PITCH = STRIDE / 2, HALF_COLOR = 2 * COLOR_BYTES,
-    HALF_DEPTH = HALF_COLOR + HALF_PITCH * HALF_PITCH * 4
+    HALF_PITCH = STRIDE / 2, HALF_HEIGHT = HEIGHT / 2,
+    HALF_PIXELS = HALF_PITCH * HALF_HEIGHT
 };
 
 typedef struct {
@@ -34,6 +34,7 @@ static struct {
     Vif1 *vif;
     unsigned char *vram;
     uint32_t *texture;
+    uint32_t *half_pixels;
     SceUID memory;
     GifPath gif[4];
     GsUpload upload;
@@ -80,12 +81,15 @@ static int start_receiver(void)
     }
     if (gs.software_scale)
         gs.software_vram = (uintptr_t)sceGeEdramGetAddr();
+    size_t pixels = TEXTURE_PIXELS + (gs.software_scale == 2 ? HALF_PIXELS : 0);
     gs.memory = sceKernelAllocPartitionMemory(2, "GS textures", PSP_SMEM_High,
-                                              GS_MEMORY_SIZE + TEXTURE_PIXELS * 4 + 64, NULL);
+                                              GS_MEMORY_SIZE + pixels * sizeof(uint32_t) + 64, NULL);
     if (gs.memory >= 0) {
         uintptr_t beginning = (uintptr_t)sceKernelGetBlockHeadAddr(gs.memory);
         gs.vram = (void *)((beginning + 63) & ~(uintptr_t)63);
         gs.texture = (void *)(gs.vram + GS_MEMORY_SIZE);
+        if (gs.software_scale == 2)
+            gs.half_pixels = gs.texture + TEXTURE_PIXELS;
         memset(gs.vram, 0, GS_MEMORY_SIZE);
     }
     gs.vu = vu1_create();
@@ -102,10 +106,7 @@ static void start_gu(void)
     sceGuStart(GU_DIRECT, display_list);
     sceGuDrawBuffer(GU_PSM_8888, (void *)0, STRIDE);
     sceGuDispBuffer(WIDTH, HEIGHT, (void *)COLOR_BYTES, STRIDE);
-    if (gs.software_scale == 2)
-        sceGuDepthBuffer((void *)HALF_DEPTH, HALF_PITCH);
-    else
-        sceGuDepthBuffer((void *)(2 * COLOR_BYTES), STRIDE);
+    sceGuDepthBuffer((void *)(2 * COLOR_BYTES), STRIDE);
     sceGuOffset(2048 - WIDTH / 2, 2048 - HEIGHT / 2);
     sceGuViewport(2048, 2048, WIDTH, HEIGHT);
     sceGuDepthRange(0, 65535);
@@ -154,14 +155,11 @@ static void *software_buffer(unsigned offset)
 
 static void draw_software(void)
 {
-    if (gs.software_scale == 1 && !gs.frames && !gs.frame_dirty)
+    if (!gs.frames && !gs.frame_dirty)
         sceDisplaySetMode(0, WIDTH, HEIGHT);
     unsigned color = (gs.frames & 1) * COLOR_BYTES, depth = 2 * COLOR_BYTES;
-    if (gs.software_scale == 2) {
-        color = HALF_COLOR;
-        depth = HALF_DEPTH;
-    }
-    GsRasterTarget target = {software_buffer(color), software_buffer(depth),
+    uint32_t *pixels = gs.software_scale == 2 ? gs.half_pixels : software_buffer(color);
+    GsRasterTarget target = {pixels, software_buffer(depth),
                              gs.raster_width, gs.raster_height, gs.raster_pitch, GS_SIDE};
     if (!gs.frame_dirty) {
         size_t count = gs.raster_pitch * gs.raster_height;
@@ -436,34 +434,20 @@ static int gif_write(void *user, unsigned path, const void *data, size_t size)
     return 1;
 }
 
-/* Scale the software surface with a single opaque GE sprite. */
-static void blit_half_surface(void)
+/* Write the display buffer directly so the pixels are available to framebuffer
+ * readback even when PPSSPP keeps the GE draw buffers on the host GPU. */
+static void expand_half_surface(uint32_t *display)
 {
-    static const GsDrawVertex sprite[] = {
-        {.color = UINT32_MAX},
-        {.u = WIDTH / 2, .v = HEIGHT / 2, .color = UINT32_MAX, .x = WIDTH, .y = HEIGHT},
-    };
-    if (!gs.gu_ready)
-        start_gu();
-    open_list();
-    sceGuScissor(0, 0, WIDTH, HEIGHT);
-    sceGuEnable(GU_TEXTURE_2D);
-    sceGuTexMode(GU_PSM_8888, 0, 0, GU_FALSE);
-    sceGuTexImage(0, HALF_PITCH, HALF_PITCH, HALF_PITCH, (void *)(gs.software_vram + HALF_COLOR));
-    sceGuTexFlush();
-    sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGB);
-    sceGuTexWrap(GU_CLAMP, GU_CLAMP);
-    sceGuTexFilter(GU_NEAREST, GU_NEAREST);
-    sceGuDisable(GU_DEPTH_TEST);
-    sceGuDisable(GU_ALPHA_TEST);
-    sceGuDisable(GU_BLEND);
-    sceGuDepthMask(GU_TRUE);
-    sceGuPixelMask(0);
-    memcpy(ge_vertices, sprite, sizeof sprite);
-    sceKernelDcacheWritebackRange(ge_vertices, sizeof sprite);
-    sceGuDrawArray(GU_SPRITES, GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D,
-                   2, NULL, ge_vertices);
-    finish_list();
+    for (unsigned y = 0; y < HALF_HEIGHT; y++) {
+        const uint32_t *src = gs.half_pixels + y * HALF_PITCH;
+        uint32_t *row = display + 2 * y * STRIDE;
+        uint32_t *next = row + STRIDE;
+        for (unsigned x = 0; x < WIDTH; x += 2) {
+            uint32_t pixel = *src++;
+            row[x] = row[x + 1] = pixel;
+            next[x] = next[x + 1] = pixel;
+        }
+    }
 }
 
 static void present(void)
@@ -472,12 +456,13 @@ static void present(void)
     finish_list();
     if (!gs.frame_dirty)
         return;
-    if (gs.software_scale == 1) {
-        sceDisplaySetFrameBuf((void *)(gs.software_vram + (gs.frames & 1) * COLOR_BYTES),
+    if (gs.software_scale) {
+        unsigned color = (gs.frames & 1) * COLOR_BYTES;
+        if (gs.software_scale == 2)
+            expand_half_surface(software_buffer(color));
+        sceDisplaySetFrameBuf((void *)(gs.software_vram + color),
                               STRIDE, PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
     } else {
-        if (gs.software_scale == 2)
-            blit_half_surface();
         sceGuSwapBuffers();
         if (!gs.frames)
             sceGuDisplay(GU_TRUE);

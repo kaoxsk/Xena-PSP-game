@@ -15,7 +15,7 @@ Un essai PSP en mode interpréteur avec le traitement graphique désactivé a fr
 
 L'optimisation VU1 emploie les calculs flottants simples de la PSP pour les cas ordinaires. Les résultats proches des limites de représentation sont recalculés avec la précision du modèle de référence. En rejouant des portions du menu et de la première carte dans PPSSPP sans JIT, la durée mesurée dans la PSP émulée pour le traitement VIF1 est passée de 15,3 à 2,8 secondes. Les empreintes des 2 053 paquets XGKICK et des 4 421 paquets DIRECT sont identiques. Sur Linux, le rejeu intégral jusqu'à l'image 940 retrouve les mêmes octets. Le rasteriseur accélère aussi les aplats opaques et le GE active le découpage dans chaque liste de dessin.
 
-Avec le rendu à 240 × 136 actif depuis le démarrage, l'interpréteur IR charge la première carte à l'image 926 et termine dix mises à jour avant la limite fixée à 934. Le runtime compte 280 images présentées et aucune demande de texture non résolue. La capture finale de cet essai montre un fond uni. Le rasteriseur à pleine définition, testé dans les mêmes conditions, atteint la première mise à jour à l'image 926 avant la limite de temps du lanceur.
+Avec le rendu à 240 × 136 actif depuis le démarrage, l'interpréteur IR charge la première carte à l'image 926 et termine dix mises à jour avant la limite fixée à 934. Le runtime compte 280 images présentées et aucune demande de texture non résolue. L'essai avec agrandissement par le GE montre un fond uni à la sortie. Le rasteriseur a pourtant produit de nouvelles images. L'agrandissement passe désormais par une copie vers le tampon d'affichage PSP. Le rasteriseur à pleine définition, testé avec le rendu actif depuis le démarrage, atteint la première mise à jour à l'image 926 avant la limite de temps du lanceur.
 
 ## Reconstruire depuis un dossier vide
 
@@ -73,7 +73,7 @@ PPSSPPSDL -i /tmp/xena-psp/psp-probe/EBOOT.PBP
 
 Garder le dossier `psp-probe` entier dans l'espace privé. Le journal `session.log` se trouve à côté de l'EBOOT. Les jalons, la fin du journal et la cause de sortie permettent de distinguer un démarrage, une limite de test et un échec. L'artefact du workflow public est celui de l'exemple PS2RC.
 
-Le mode expérimental `--psp-software-half` dessine à 240 × 136 et agrandit l’image à 480 × 272 avec le GE. Il réduit le coût du dessin logiciel en échange d’une image moins détaillée. GitHub Actions vérifie le tampon d’affichage sur un exemple synthétique.
+Le mode expérimental `--psp-software-half` dessine à 240 × 136 et double chaque pixel horizontalement et verticalement dans le tampon d’affichage PSP. Il réduit le coût du dessin logiciel en échange d’une image moins détaillée. GitHub Actions vérifie le tampon d’affichage sur un exemple synthétique.
 
 Ajouter `--psp-software --frames 12` pour refaire l'essai des premières images du menu avec le rasteriseur logiciel PSP. Avec `results=1`, PS2RC enregistre une capture `shot_*_results.bmp` lors de la sortie du test. Un scénario de commandes PSP peut être fourni avec `--pad '0.18-0.24:0020,0.32-0.48:4000'`. La configuration du paquet contient alors une pression sur Droite, puis sur Croix, en temps virtuel.
 

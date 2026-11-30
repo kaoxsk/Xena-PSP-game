@@ -6,6 +6,7 @@ on:
       - '.github/workflows/recon.yml'
       - 'packs/**'
       - 'patches/**'
+      - 'runtime/**'
       - 'tests/**'
       - 'tools/**'
   workflow_dispatch:
@@ -46,10 +47,24 @@ jobs:
           export EXAMPLE_ELF="$PS2RC_ROOT/build/example/disc/EXAMPLE.ELF"
           python3 tests/check_recon.py -v
           python3 tests/check_gs_trace.py -v
+      - name: Exercise two synthetic IOP runtimes on Linux
+        shell: bash
+        run: |
+          module=upstream/games/example/iop_smoke
+          mkdir -p "$module"
+          cp runtime/hle_iop_host.c runtime/hle_iop_host.h tests/ps2rc_iop_smoke.c "$module/"
+          cp upstream/ps2rc/iop/rt/{iop_rt.c,iop_rt.h,iop_rt_int.h,iop_rt_libs.c} "$module/"
+          sed -i '/^\[build\]/a sources = ["iop_smoke"]' upstream/games/example/pack.toml
+          cd upstream
+          python3 ps2rc/pipeline/translate.py --pack example
+          bash mk/build.sh --pack example host 2
+          bash mk/run_host.sh --pack example 15 0 iop-smoke > build/iop-smoke.log
+          cat build/iop-smoke.log
+          grep '^exit code 0,' build/iop-smoke.log
+          grep '^MILESTONE IOP coroutine smoke passed' build/iop-smoke.log
       - name: Package the PS2RC public example for PPSSPP
         run: |
           cd upstream
-          python3 ps2rc/pipeline/translate.py --pack example
           SPLASH=0 bash mk/build.sh --pack example psp 2
           python3 ps2rc/pipeline/stage.py --pack example --out build/PS2RC_EXAMPLE --cfg max_frames=120 --cfg results=1
           cp LICENSE NOTICE.md build/PS2RC_EXAMPLE/

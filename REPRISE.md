@@ -49,6 +49,8 @@ PYTHONPATH=/tmp/xena-linux/ps2rc python3 tools/gs_live.py /tmp/xena-linux \
 
 Les instantanés, les journaux et la carte mémoire de cet essai sont conservés dans son dossier privé `live-*`.
 
+Un second essai en direct a chargé la première carte et réalisé 19 mises à jour de la scène avant la limite de l'image 941. Il a rendu 289 images à environ 1,6 image par seconde. L'image 926 est identique à celle du rejeu hors ligne de référence. Les premiers écrans du parcours fixé ont donné les mêmes pixels après les optimisations de rastérisation.
+
 ### Compiler le diagnostic PSP
 
 Pour le diagnostic PSP privé, utiliser PSPSDK. Le build local de référence a utilisé la distribution Linux de PSPDEV `v20261101`. Le workflow public utilise l'image PSPDEV épinglée dans `.github/workflows/recon.yml` et s'en tient à son exemple synthétique.
@@ -77,7 +79,7 @@ Garder le dossier `psp-probe` entier dans l'espace privé. Le journal `session.l
 
 ## Suite technique
 
-1. Accélérer le traitement VU1 et la rastérisation du visualiseur Linux. Comparer les images en direct aux captures de référence privées pour l'interface après chargement de la carte et l'entrée en partie.
+1. Accélérer le traitement VU1 et la rastérisation du visualiseur Linux. Utiliser les premiers écrans et l'image 926 après chargement de la carte comme références. Vérifier ensuite l'entrée en partie.
 2. Porter la partie graphique éprouvée en code natif PSP et mesurer la mémoire, le temps par image et l'avancement du noyau avec l'interpréteur de PPSSPP. Le rejeu Python sert de référence Linux.
 3. Raccorder la sortie SPU2 à l'audio PSP et valider le mixage. Tester les déplacements, les combats et le chakram, notamment les combinaisons SELECT + Triangle pour L3 et SELECT + Cercle pour R3 déjà proposées par PS2RC.
 4. Vérifier l'entrée en partie, une sauvegarde de progression et son rechargement, puis faire un essai dans PPSSPP sur iPhone. Construire les paquets de Xena en privé à partir de l'ISO du propriétaire.

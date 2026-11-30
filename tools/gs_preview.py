@@ -13,6 +13,7 @@ from gs_vram import FORMATS, Memory
 from vu_replay import VectorReplay, as_float
 
 DIMENSION = 512
+ALPHA_COMPARE = (None, None, np.less, np.less_equal, np.equal, np.greater_equal, np.greater, np.not_equal)
 
 
 @dataclass
@@ -211,21 +212,21 @@ class Preview:
         clamp = self.regs[8 + ctx]
         filter_linear = (self.regs[0x14 + ctx] >> 5) & 1
 
-        def indices(x, span, size, clamp_mode, low, high):
+        def indices(x, span, clamp_mode, low, high):
             ix = np.floor(x).astype(np.int32)
             if clamp_mode == 0:
-                ix %= span
-            elif clamp_mode == 1:
-                ix = np.clip(ix, 0, span - 1)
-            elif clamp_mode == 2:
+                return ix & (span - 1)
+            if clamp_mode == 1:
+                return np.clip(ix, 0, span - 1)
+            if clamp_mode == 2:
                 ix = np.clip(ix, low, high)
             else:
-                ix = ix & low | high
-            return np.clip(ix, 0, size - 1)
+                ix = (ix & low) | high
+            return np.clip(ix, 0, span - 1)
 
         def read(x, y):
-            ix = indices(x, width, texture.shape[1], clamp & 3, (clamp >> 4) & 1023, (clamp >> 14) & 1023)
-            iy = indices(y, height, texture.shape[0], (clamp >> 2) & 3, (clamp >> 24) & 1023, (clamp >> 34) & 1023)
+            ix = indices(x, width, clamp & 3, (clamp >> 4) & 1023, (clamp >> 14) & 1023)
+            iy = indices(y, height, (clamp >> 2) & 3, (clamp >> 24) & 1023, (clamp >> 34) & 1023)
             return texture[iy, ix].astype(np.float32)
 
         if filter_linear:
@@ -240,13 +241,14 @@ class Preview:
     def store(self, prim, ctx, region, covered, color, depth):
         mode = self.regs[0x47 + ctx]
         if mode & 1:
-            alpha = np.clip(color[:, :, 3], 0, 255).astype(np.int32)
-            ref = (mode >> 4) & 255
             atst = (mode >> 1) & 7
-            passed = (False, True, alpha < ref, alpha <= ref, alpha == ref, alpha >= ref, alpha > ref, alpha != ref)[atst]
             if (mode >> 12) & 3:  # other AFAIL modes are not included in the preview
                 self.stats["unsupported alpha fail mode"] += 1
-            covered &= passed
+            if atst == 0:
+                return
+            if atst >= 2:
+                alpha = np.clip(color[:, :, 3], 0, 255).astype(np.int32)
+                covered &= ALPHA_COMPARE[atst](alpha, (mode >> 4) & 255)
         frame = self.regs[0x4C + ctx]
         frame_format = (frame >> 24) & 63
         if frame_format not in (0, 1):
@@ -263,8 +265,12 @@ class Preview:
         zregion = self.depths[zbase][region]
         if mode & (1 << 16):
             func = (mode >> 17) & 3
-            passed = (False, True, depth >= zregion, depth > zregion)[func]
-            covered &= passed
+            if func == 0:
+                return
+            if func == 2:
+                covered &= depth >= zregion
+            elif func == 3:
+                covered &= depth > zregion
         if not np.any(covered):
             return
         src = np.clip(color[covered], 0, 255)

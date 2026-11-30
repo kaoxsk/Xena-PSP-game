@@ -69,4 +69,13 @@ void ps2rc_gs_smoke(void)
     gif(xy(4, 60) | UINT64_C(6) << 32, 5);
     gif(UINT64_C(0x3f8000003f800000), 2);
     gif(xy(60, 60) | UINT64_C(6) << 32, 5);
+
+    /* Opaque sprite clipped on the right by the GS scissor. */
+    registers(6);
+    gif(0, 0x47);
+    gif(UINT64_C(511) << 48 | UINT64_C(222) << 16, 0x40);
+    gif(0x8000ff00, 1);
+    gif(6, 0);
+    gif(xy(200, 16), 5);
+    gif(xy(240, 48), 5);
 }

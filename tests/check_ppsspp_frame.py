@@ -18,6 +18,8 @@ def check(path):
         (50, 15): (0, 0, 255),
         (110, 100): (255, 0, 0),
         (365, 200): (0, 0, 255),
+        (200, 15): (0, 255, 0),
+        (218, 15): (0, 0, 0),
         (470, 270): (0, 0, 0),
     }
     for (x, y), rgb in pixels.items():
@@ -25,7 +27,7 @@ def check(path):
         actual = tuple(reversed(data[start:start + 3]))
         if actual != rgb:
             raise ValueError(f"PSP pixel {(x, y)} was {actual}, expected {rgb}.")
-    print("PSP framebuffer passed the fixed UV and STQ color checks.")
+    print("PSP framebuffer passed the fixed UV, STQ and clipped sprite checks.")
 
 
 if __name__ == "__main__":

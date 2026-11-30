@@ -4,6 +4,7 @@
 #include <string.h>
 
 #define LOWER_NOP 0x8000033cu
+#define UPPER_NOP 0x2ffu
 
 static int check_gif(void *user, const void *data, size_t size)
 {
@@ -31,9 +32,36 @@ static int check_direct(void *user, unsigned path, const void *data, size_t size
     return 1;
 }
 
+static int check_float_edges(void)
+{
+    static const uint32_t program[][2] = {
+        {(15u << 21) | (1u << 16), UPPER_NOP},                 /* LQ vf1,0(vi0) */
+        {(15u << 21) | (2u << 16) | 1, UPPER_NOP},             /* LQ vf2,1(vi0) */
+        {(8u << 25) | (15u << 21) | (1u << 16) | 0x7ff,
+         (15u << 21) | (2u << 16) | (1u << 11) | (3u << 6) | 44},  /* vi1=0x7fff / SUB vf3,vf1,vf2 */
+        {(0x1au << 25) | (2u << 16) | (1u << 11), UPPER_NOP}, /* FMAND vi2,vi1 */
+        {(1u << 25) | (15u << 21) | (3u << 11) | 2, (1u << 30) | UPPER_NOP},
+        {(5u << 25) | (8u << 21) | (2u << 16) | 3, UPPER_NOP} /* ISW.x vi2,3(vi0) */
+    };
+    static const uint32_t input[] = {
+        0x3f800000, 0x7f7fffff, 0x00800001, 0xc0000000,
+        0x3f800000, 0xff7fffff, 0x00800000, 0xbf800000,
+    };
+    static const uint32_t expected[] = {0, 0x7f7fffff, 1, 0xbf800000};
+    Vu1 *vu = vu1_create();
+    if (!vu)
+        return 0;
+    uint32_t *data = vu1_data(vu);
+    memcpy(data, input, sizeof input);
+    int passed = vu1_upload(vu, 0, program, sizeof program) == VU1_OK &&
+                 vu1_run(vu, 0, 0, 0, NULL, NULL) == VU1_OK &&
+                 memcmp(data + 8, expected, sizeof expected) == 0 && data[12] == 0x421a;
+    vu1_destroy(vu);
+    return passed;
+}
+
 int ps2rc_vu1_smoke(void)
 {
-    enum { UPPER_NOP = 0x2ff };
     static const uint32_t program[][2] = {
         {(15u << 21) | (1u << 16) | 7, UPPER_NOP},                 /* LQ vf1,7(vi0) */
         {(8u << 25) | (1u << 16) | 1023,
@@ -83,5 +111,5 @@ int ps2rc_vu1_smoke(void)
     passed = passed && vu1_run(vu, 0, 0, 0, check_gif, &packets) == VU1_BAD_GIF_PACKET && packets == 1;
     vif1_destroy(vif);
     vu1_destroy(vu);
-    return passed;
+    return passed && check_float_edges();
 }

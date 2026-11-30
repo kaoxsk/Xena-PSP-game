@@ -159,6 +159,7 @@ static void draw_batch(void)
         finish_list();
     if (!gs.list_open) {
         sceGuStart(GU_SEND, display_list);
+        sceGuEnable(GU_SCISSOR_TEST);
         sceGuDrawBufferList(GU_PSM_8888, (void *)((gs.frames & 1) ? COLOR_BYTES : 0), STRIDE);
         gs.list_open = 1;
         gs.list_vertices = gs.list_batches = 0;
@@ -260,7 +261,7 @@ static void queue_primitive(const GsVertex *v, unsigned count, unsigned prim, un
         .tex0 = gs.regs[6 + ctx], .texa = gs.regs[0x3b], .tex1 = gs.regs[0x14 + ctx],
         .clamp = gs.regs[8 + ctx], .test = gs.regs[0x47 + ctx], .scissor = gs.regs[0x40 + ctx],
         .frame = gs.regs[0x4c + ctx], .zbuf = gs.regs[0x4e + ctx], .alpha = gs.regs[0x42 + ctx],
-        .prim = prim & 0x50,
+        .prim = prim & 0x57,
     };
     unsigned max_x = (state.scissor >> 16) & 2047, max_y = (state.scissor >> 48) & 2047;
     if ((state.scissor & 2047) > max_x || ((state.scissor >> 32) & 2047) > max_y ||

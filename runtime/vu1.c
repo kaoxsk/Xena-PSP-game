@@ -182,16 +182,70 @@ static float from_bits(uint32_t bits)
     return result;
 }
 
+static uint32_t float_bits(float value)
+{
+    uint32_t bits;
+    memcpy(&bits, &value, sizeof bits);
+    return bits;
+}
+
 static uint32_t to_bits(double value)
 {
     if (value > FLT_MAX)
         value = FLT_MAX;
     else if (value < -FLT_MAX)
         value = -FLT_MAX;
-    float rounded = (float)value;
-    uint32_t result;
-    memcpy(&result, &rounded, sizeof result);
-    return result;
+    return float_bits((float)value);
+}
+
+static int ordinary_float(uint32_t bits)
+{
+    uint32_t magnitude = bits & 0x7fffffffu;
+    return magnitude > 0x00800000u && magnitude < 0x7f7fffffu;
+}
+
+static uint32_t fast_product(float a, float b)
+{
+    uint32_t bits = float_bits(a * b);
+    return ordinary_float(bits) || a == 0.0f || b == 0.0f ? bits : UINT32_MAX;
+}
+
+static float mul_rounded(float a, float b)
+{
+    uint32_t bits = fast_product(a, b);
+    return from_bits(bits == UINT32_MAX ? to_bits((double)a * b) : bits);
+}
+
+static uint32_t fast_sum(float a, float b, int subtract)
+{
+    uint32_t bits = float_bits(subtract ? a - b : a + b);
+    if (ordinary_float(bits))
+        return bits;
+    /* Equal and opposite operands prove an exact zero even when the hardware
+     * flushes underflow. All other range edges use the wide calculation. */
+    if ((bits & 0x7fffffffu) == 0 && (subtract ? a == b : a == -b))
+        return bits;
+    return UINT32_MAX;
+}
+
+static uint32_t fast_upper(const Vu1 *vu, const UpperOp *op, unsigned lane,
+                           float a, float b, const uint32_t *source, const uint32_t *other)
+{
+    switch (op->op) {
+    case U_ADD: return fast_sum(a, b, 0);
+    case U_SUB: return fast_sum(a, b, 1);
+    case U_MUL: return fast_product(a, b);
+    case U_MAX: return float_bits(b > a ? b : a);
+    case U_MIN: return float_bits(b < a ? b : a);
+    case U_MADD: return fast_sum(from_bits(vu->acc[lane]), mul_rounded(a, b), 0);
+    case U_MSUB: return fast_sum(from_bits(vu->acc[lane]), mul_rounded(a, b), 1);
+    case U_OPMULA:
+        return fast_product(from_bits(source[(lane + 1) % 3]), from_bits(other[(lane + 2) % 3]));
+    case U_OPMSUB:
+        return fast_sum(from_bits(vu->acc[lane]),
+                        mul_rounded(from_bits(source[(lane + 1) % 3]), from_bits(other[(lane + 2) % 3])), 1);
+    default: return UINT32_MAX;
+    }
 }
 
 static void eval_upper(const Vu1 *vu, const UpperOp *op, uint32_t values[4], uint32_t *flags)
@@ -220,13 +274,13 @@ static void eval_upper(const Vu1 *vu, const UpperOp *op, uint32_t values[4], uin
         if (op->op == U_ITOF) {
             int32_t integral;
             memcpy(&integral, &raw, sizeof integral);
-            values[lane] = to_bits((double)integral / (1u << op->shift));
+            values[lane] = float_bits((float)integral / (1u << op->shift));
             continue;
         }
         if (op->op == U_FTOI) {
-            double scaled = (double)from_bits(raw) * (1u << op->shift);
-            values[lane] = scaled > INT32_MAX ? INT32_MAX :
-                           scaled < INT32_MIN ? (uint32_t)INT32_MIN : (uint32_t)(int32_t)scaled;
+            float scaled = from_bits(raw) * (1u << op->shift);
+            values[lane] = scaled >= 2147483648.0f ? INT32_MAX :
+                           scaled < -2147483648.0f ? (uint32_t)INT32_MIN : (uint32_t)(int32_t)scaled;
             continue;
         }
         if (op->op == U_ABS) {
@@ -235,7 +289,18 @@ static void eval_upper(const Vu1 *vu, const UpperOp *op, uint32_t values[4], uin
         }
         uint32_t scalar = op->source == SOURCE_I ? vu->i : op->source == SOURCE_Q ? vu->q :
                           other[op->source == SOURCE_BROADCAST ? op->lane : lane];
-        double a = from_bits(raw), b = from_bits(scalar), result = 0;
+        float af = from_bits(raw), bf = from_bits(scalar);
+        uint32_t fast = fast_upper(vu, op, lane, af, bf, source, other);
+        if (fast != UINT32_MAX) {
+            values[lane] = fast;
+            if (mac) {
+                *flags &= ~(flag * 0x1111);
+                if ((fast & 0x7fffffffu) == 0) *flags |= flag;
+                if (fast & 0x80000000) *flags |= flag << 4;
+            }
+            continue;
+        }
+        double a = af, b = bf, result = 0;
         switch (op->op) {
         case U_ADD: result = a + b; break;
         case U_SUB: result = a - b; break;
@@ -408,9 +473,12 @@ static enum Vu1Status eval_lower(Vu1 *vu, const Micro *op, int *branch, Vu1Gif g
         complete_q(vu);
         float num = from_bits(vu->vf[op->fs][op->fsf]);
         float denom = from_bits(vu->vf[op->ft][op->ftf]);
-        double quotient = denom != 0.0f ? (double)num / denom :
-                          signbit(num) != signbit(denom) ? -FLT_MAX : FLT_MAX;
-        vu->q_pending = to_bits(quotient);
+        if (!denom) {
+            vu->q_pending = signbit(num) != signbit(denom) ? 0xff7fffffu : 0x7f7fffffu;
+        } else {
+            uint32_t bits = float_bits(num / denom);
+            vu->q_pending = (ordinary_float(bits) || num == 0.0f) ? bits : to_bits((double)num / denom);
+        }
         vu->q_ready = vu->clock + 7;
         break;
     }
@@ -421,7 +489,7 @@ static enum Vu1Status eval_lower(Vu1 *vu, const Micro *op, int *branch, Vu1Gif g
     return VU1_OK;
 }
 
-enum Vu1Status vu1_run(Vu1 *vu, int start, unsigned top, unsigned itop, Vu1Gif gif, void *user)
+static enum Vu1Status run_program(Vu1 *vu, int start, unsigned top, unsigned itop, Vu1Gif gif, void *user)
 {
     if (start >= 0)
         vu->pc = (unsigned)start & (MICRO_PAIRS - 1);
@@ -458,4 +526,50 @@ enum Vu1Status vu1_run(Vu1 *vu, int start, unsigned top, unsigned itop, Vu1Gif g
         branch = next_branch;
     }
     return VU1_STEP_LIMIT;
+}
+
+#ifdef __PSP__
+static uint32_t read_fcsr(void)
+{
+    uint32_t value;
+    __asm__ volatile("cfc1 %0, $31" : "=r"(value));
+    return value;
+}
+
+static void write_fcsr(uint32_t value)
+{
+    __asm__ volatile("ctc1 %0, $31" :: "r"(value) : "memory");
+}
+
+struct PspGif {
+    Vu1Gif call;
+    void *user;
+    uint32_t guest_fcsr;
+};
+
+static int with_guest_fcsr(void *user, const void *data, size_t size)
+{
+    const struct PspGif *bridge = user;
+    uint32_t vu_fcsr = read_fcsr();
+    write_fcsr(bridge->guest_fcsr);
+    int accepted = bridge->call(bridge->user, data, size);
+    write_fcsr(vu_fcsr);
+    return accepted;
+}
+#endif
+
+enum Vu1Status vu1_run(Vu1 *vu, int start, unsigned top, unsigned itop, Vu1Gif gif, void *user)
+{
+#ifdef __PSP__
+    /* The old software double-to-float conversion rounds to nearest. The
+     * translated EE code and the GIF receiver use their own PSP FPU mode. */
+    uint32_t guest_fcsr = read_fcsr();
+    struct PspGif bridge = {gif, user, guest_fcsr};
+    write_fcsr(guest_fcsr & ~3u);
+    enum Vu1Status status = run_program(vu, start, top, itop, gif ? with_guest_fcsr : NULL, &bridge);
+    write_fcsr(guest_fcsr);
+    return status;
+#else
+    return run_program(vu, start, top, itop, gif, user);
+#endif
 }

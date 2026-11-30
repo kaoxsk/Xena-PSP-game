@@ -14,7 +14,7 @@ import tomllib
 PROJECT = Path(__file__).resolve().parents[1]
 UPSTREAM_REV = "8cd56bb6feee32f963d6e430ff0eda85565d1005"
 PATCHES = ("ps2rc-irx-bss.patch", "ps2rc-ee-timers.patch", "ps2rc-gs-capture.patch",
-           "ps2rc-gs-live.patch")
+           "ps2rc-gs-live.patch", "ps2rc-gs-device.patch")
 PROFILE_FILES = ("hooks.def", "mmio.txt", "callbacks.txt", "hle_xena_cd.c")
 BOOT_PAD = (
     "0.3-0.8:4000,1-1.5:0008,2-2.5:4000,3-3.5:0008,5-5.5:4000,"
@@ -64,6 +64,13 @@ def prepare_pack(iso, work, source, env, experiment):
     shutil.copyfile(experiment / "hle_xena_cd.c", source_dir / "hle_xena_cd.c")
     for name in ("hle_iop_host.c", "hle_iop_host.h"):
         shutil.copyfile(PROJECT / "runtime" / name, source_dir / name)
+    psp = source_dir / "psp"
+    psp.mkdir()
+    for name in ("gif", "gs_texture", "vif1", "vu1"):
+        for suffix in ("c", "h"):
+            filename = f"{name}.{suffix}"
+            shutil.copyfile(PROJECT / "runtime" / filename, psp / filename)
+    shutil.copyfile(PROJECT / "runtime/psp/gs_psp.c", psp / "gs_psp.c")
     for name in ("iop_rt.c", "iop_rt.h", "iop_rt_int.h", "iop_rt_libs.c"):
         shutil.copyfile(source / "ps2rc/iop/rt" / name, source_dir / name)
     for name in ("spu2_lite.c", "spu2_lite.h"):
@@ -107,7 +114,7 @@ def main():
     parser.add_argument("--target", choices=("prepare", "host", "psp"), default="host")
     parser.add_argument("--jobs", type=int, choices=range(1, 7), default=2)
     parser.add_argument("--frames", type=int)
-    parser.add_argument("--pad", default=BOOT_PAD)
+    parser.add_argument("--pad", help="Séquence de boutons en temps virtuel")
     parser.add_argument("--capture", action="store_true", help="Capturer les commandes graphiques sous Linux")
     args = parser.parse_args()
     try:
@@ -141,12 +148,13 @@ def main():
         run_logged(work, "build", ["bash", "mk/build.sh", "--pack", pack, args.target, str(args.jobs)],
                    source, env, 1800)
         if args.target == "psp":
-            run_logged(
-                work, "stage", [sys.executable, "-m", "ps2rc.pipeline.stage", "--pack", pack,
-                                "--out", work / "psp-probe", "--cfg", f"max_frames={args.frames or 120}",
-                                "--cfg", "max_seconds=95", "--cfg", "log_sync=0",
-                                "--cfg", "pace=0", "--cfg", "results=1"], source, env, 180,
-            )
+            stage = [sys.executable, "-m", "ps2rc.pipeline.stage", "--pack", pack,
+                     "--out", work / "psp-probe", "--cfg", f"max_frames={args.frames or 120}",
+                     "--cfg", "max_seconds=95", "--cfg", "log_sync=0",
+                     "--cfg", "pace=0", "--cfg", "screen=0", "--cfg", "results=1"]
+            if args.pad is not None:
+                stage.extend(("--cfg", f"pad_script={args.pad}"))
+            run_logged(work, "stage", stage, source, env, 180)
             print(f"Paquet de diagnostic privé dans {work / 'psp-probe'}.")
             return
         if args.capture:
@@ -155,7 +163,8 @@ def main():
             work, "host-run", [Path(env["BDIR"]) / "ps2rc_host", "--elf", elf,
                                 "--disc", work / "disc", "--discmap", work / "discmap.txt",
                                 "--psp-layout", "--max-frames", str(args.frames or 3000), "--max-seconds", "90",
-                                "--pad", args.pad, "--memcard", work / "test-card",
+                                "--pad", args.pad if args.pad is not None else BOOT_PAD,
+                                "--memcard", work / "test-card",
                                 "--log", work / "host.log", "--alias-report", work / "alias.txt"],
             Path(env["BDIR"]), env, 120,
         )

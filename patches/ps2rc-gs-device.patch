@@ -1,0 +1,106 @@
+--- a/hle/core/hle_mmio.c
++++ b/hle/core/hle_mmio.c
+@@ -221,9 +221,9 @@
+     }
+ }
+
+-/* Host-only capture of the input streams, kept separate from the DMA timing model. */
++/* Graphics input streams, kept separate from the DMA timing model. */
++enum GraphicsStream { GS_PRIV = 0, GS_VIF1 = 1, GS_FRAME = 2, GS_GIF = 3 };
+ #ifndef HLE_PSP
+-enum GraphicsStream { GS_PRIV = 0, GS_VIF1 = 1, GS_FRAME = 2, GS_GIF = 3 };
+ static FILE *graphics_trace;
+ static unsigned graphics_frame_limit;
+ static int graphics_trace_initialized, graphics_streaming;
+@@ -278,6 +278,26 @@
+             hle_die(NULL, "cannot flush the live GS stream");
+     }
+ }
++
++#else
++void hle_pack_gs_data(unsigned stream, const void *data, uint32_t size) __attribute__((weak));
++
++static int graphics_trace_active(void)
++{
++    return hle_pack_gs_data != NULL;
++}
++
++static void graphics_record(enum GraphicsStream stream, const void *data, uint32_t size)
++{
++    hle_pack_gs_data(stream, data, size);
++}
++
++void hle_gs_frame_end(void)
++{
++    if (graphics_trace_active())
++        graphics_record(GS_FRAME, NULL, 0);
++}
++#endif
+
+ static void graphics_record_dma(enum GraphicsStream stream, uint32_t address, uint32_t count)
+ {
+@@ -342,7 +362,6 @@
+     }
+     hle_die(NULL, "graphics DMA chain exceeded 8192 tags");
+ }
+-#endif
+
+ static uint64_t tagword(uint32_t a)
+ {
+@@ -361,10 +380,8 @@
+     int mode = (chcr >> 2) & 3;
+     dma_kicks[ch]++;
+     VVLOG("DMA kick %s chcr %08x madr %08x qwc %x tadr %08x sadr %08x\n", chan_name[ch], chcr, madr, qwc, tadr, sadr);
+-#ifndef HLE_PSP
+     if ((ch == 1 || ch == 2) && graphics_trace_active())
+         graphics_dma(ch == 1 ? GS_VIF1 : GS_GIF, b, chcr, madr, qwc, tadr);
+-#endif
+     if (ch == 9) {                                   /* toSPR */
+         if (mode == 0) {
+             spr_copy_to(sadr, madr, qwc);
+@@ -616,12 +633,10 @@
+     }
+     if (pa >= 0x12000000u && pa < 0x12002000u) {
+         uint32_t off = pa & 0x1FFF;
+-#ifndef HLE_PSP
+         if (graphics_trace_active()) {
+             uint64_t entry[2] = {(uint64_t)off | ((uint64_t)size << 32), v};
+             graphics_record(GS_PRIV, entry, sizeof entry);
+         }
+-#endif
+         if ((off & ~7u) == 0x1000) {                 /* CSR: write 1 clears SIGNAL/FINISH/HSINT/VSINT/EDWINT */
+             hle_gs_csr &= ~((uint32_t)v & 0x1Fu);
+             if (v & 0x200) LOG("GS CSR reset\n");
+@@ -749,10 +764,8 @@
+     hle_plat_note_mmio(ra, a);
+     hle_stat_mmio++;
+     uint32_t pa = (a >> 28) >= 0xA ? a & 0x1FFFFFFFu : a;
+-#ifndef HLE_PSP
+     if (pa >= 0x10005000u && pa < 0x10007000u && graphics_trace_active())
+         graphics_record(pa < 0x10006000u ? GS_VIF1 : GS_GIF, s, 16);
+-#endif
+     if (pa >= 0x10005000u && pa < 0x10006000u) {        /* VIF1 FIFO: only MSKPATH3 codes matter (PATH3 model) */
+         for (int i = 0; i < 4; i++)
+             if (((s->w[i] >> 24) & 0x7F) == 0x06) path3_masked = (s->w[i] >> 15) & 1;
+--- a/hle/core/hle_sched.c
++++ b/hle/core/hle_sched.c
+@@ -441,9 +441,7 @@
+ }
+
+ /* ------------------------------------------------------------------ time and events */
+-#ifndef HLE_PSP
+ void hle_gs_frame_end(void);
+-#endif
+
+ static uint64_t frame_cycles(void) { return EE_HZ / (uint64_t)hle_vblank_hz; }
+
+@@ -470,9 +468,7 @@
+ {
+     while (hle_vtime >= next_vblank_start || hle_vtime >= next_vblank_end) {
+         if (next_vblank_start <= next_vblank_end) {
+-#ifndef HLE_PSP
+             hle_gs_frame_end();
+-#endif
+             hle_frame++;
+             hle_gs_csr |= 0x8;                              /* CSR.VSINT */
+             hle_gs_csr ^= 0x2000;                           /* CSR.FIELD toggles every field */

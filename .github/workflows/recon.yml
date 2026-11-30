@@ -39,6 +39,7 @@ jobs:
           git -C upstream apply "$PWD/patches/ps2rc-ee-timers.patch"
           git -C upstream apply "$PWD/patches/ps2rc-gs-capture.patch"
           git -C upstream apply "$PWD/patches/ps2rc-gs-live.patch"
+          git -C upstream apply "$PWD/patches/ps2rc-gs-device.patch"
           cd upstream
           bash games/example/build_elf.sh
       - name: Check ISO extraction, Linux boot and graphics capture
@@ -50,6 +51,8 @@ jobs:
           export EXAMPLE_ELF="$PS2RC_ROOT/build/example/disc/EXAMPLE.ELF"
           python3 tests/check_recon.py -v
           python3 tests/check_gs_trace.py -v
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -Iruntime tests/gs_format_smoke.c runtime/gif.c runtime/gs_texture.c -o /tmp/gs-format-smoke
+          /tmp/gs-format-smoke
       - name: Exercise the VIF1, VU1 and IOP runtimes on Linux
         shell: bash
         run: |
@@ -58,6 +61,8 @@ jobs:
           cp runtime/hle_iop_host.c runtime/hle_iop_host.h tests/ps2rc_iop_smoke.c "$module/"
           cp runtime/vu1.c runtime/vu1.h tests/ps2rc_vu1_smoke.c "$module/"
           cp runtime/vif1.c runtime/vif1.h "$module/"
+          mkdir -p "$module/psp"
+          cp runtime/{gif,gs_texture}.{c,h} runtime/psp/gs_psp.c tests/ps2rc_gs_smoke.c "$module/psp/"
           cp upstream/ps2rc/iop/rt/{iop_rt.c,iop_rt.h,iop_rt_int.h,iop_rt_libs.c} "$module/"
           sed -i '/^\[build\]/a sources = ["iop_smoke"]' upstream/games/example/pack.toml
           cd upstream
@@ -72,7 +77,7 @@ jobs:
         run: |
           cd upstream
           SPLASH=0 bash mk/build.sh --pack example psp 2
-          python3 ps2rc/pipeline/stage.py --pack example --out build/PS2RC_EXAMPLE --cfg max_frames=120 --cfg results=1
+          python3 ps2rc/pipeline/stage.py --pack example --out build/PS2RC_EXAMPLE --cfg max_frames=120 --cfg screen=0 --cfg results=1
           cp LICENSE NOTICE.md build/PS2RC_EXAMPLE/
           printf '%s\n' 'Based on PS2RC by SandstoneDev' 'https://github.com/SandstoneDev/PS2RC' 'Community: https://discord.gg/wV8x46ZTDu' > build/PS2RC_EXAMPLE/README.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -80,3 +85,29 @@ jobs:
           name: PS2RC-public-example-PPSSPP
           path: upstream/build/PS2RC_EXAMPLE/
           if-no-files-found: error
+
+  ppsspp:
+    needs: synthetic
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: PS2RC-public-example-PPSSPP
+          path: example
+      - name: Verify the PSP framebuffer in the PPSSPP interpreter
+        env:
+          SDL_VIDEODRIVER: offscreen
+          SDL_AUDIODRIVER: dummy
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          curl -fsSL --retry 3 https://github.com/hrydgard/ppsspp/releases/download/v1.20.4/PPSSPP-v1.20.4-anylinux-x86_64.AppImage -o ppsspp.AppImage
+          echo '661c098e6b7f7610171a57b7c533ce8bba6f2312b71e76d61e850461973eba21  ppsspp.AppImage' | sha256sum --check
+          chmod +x ppsspp.AppImage
+          ./ppsspp.AppImage --appimage-extract >/dev/null
+          timeout -k 2 25 ./squashfs-root/AppRun -i "$PWD/example/EBOOT.PBP" > ppsspp.log 2>&1 || [ "$?" -eq 124 ]
+          grep '^MILESTONE PSP GE first graphics frame' example/session.log
+          python3 tests/check_ppsspp_frame.py example/shot_1_results.bmp

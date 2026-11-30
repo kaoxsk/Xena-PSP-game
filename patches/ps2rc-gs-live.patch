@@ -1,0 +1,175 @@
+--- a/hle/core/hle_mmio.c
++++ b/hle/core/hle_mmio.c
+@@ -12,6 +12,8 @@
+  * 0x0000-0x3FFF, hle_spr == hle_ram) and the uncached/KSEG mirrors. hle_plat_note_mmio records who accessed hardware
+  * (host profiling run -> the dynamic part of the trap set).
+  */
++#include <errno.h>
++#include <limits.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -221,22 +223,34 @@
+ 
+ /* Host-only capture of the input streams, kept separate from the DMA timing model. */
+ #ifndef HLE_PSP
+-enum GraphicsStream { GS_PRIV = 0, GS_VIF1 = 1, GS_GIF = 3 };
++enum GraphicsStream { GS_PRIV = 0, GS_VIF1 = 1, GS_FRAME = 2, GS_GIF = 3 };
+ static FILE *graphics_trace;
+ static unsigned graphics_frame_limit;
+-static int graphics_trace_initialized;
++static int graphics_trace_initialized, graphics_streaming;
+ 
+ static int graphics_trace_active(void)
+ {
+     if (!graphics_trace_initialized) {
+         graphics_trace_initialized = 1;
++        const char *stream_fd = getenv("PS2RC_GS_STREAM_FD");
+         const char *file = getenv("PS2RC_GS_CAPTURE");
+-        if (file && *file) {
++        if (stream_fd && *stream_fd) {
++            char *end;
++            errno = 0;
++            long fd = strtol(stream_fd, &end, 10);
++            if (errno || *end || fd < 3 || fd > INT_MAX)
++                hle_die(NULL, "invalid live GS stream descriptor");
++            graphics_streaming = 1;
++            graphics_trace = fdopen((int)fd, "wb");
++        } else if (file && *file) {
+             graphics_trace = fopen(file, "wb");
++        }
++        if ((stream_fd && *stream_fd) || (file && *file)) {
+             if (!graphics_trace || fwrite("PS2G\x01\x00\x00\x00", 1, 8, graphics_trace) != 8)
+-                hle_die(NULL, "cannot write GS capture");
++                hle_die(NULL, "cannot open GS output");
+             const char *limit = getenv("PS2RC_GS_LAST_FRAME");
+-            graphics_frame_limit = limit ? (unsigned)strtoul(limit, NULL, 10) : 1024;
++            graphics_frame_limit = limit ? (unsigned)strtoul(limit, NULL, 10) :
++                                           graphics_streaming ? UINT_MAX : 1024;
+         }
+     }
+     return graphics_trace && hle_frame <= graphics_frame_limit;
+@@ -245,15 +259,24 @@
+ static void graphics_record(enum GraphicsStream stream, const void *data, uint32_t size)
+ {
+     static uint32_t written = 8;
+-    if (!size)
+-        return;
+     uint32_t header[3] = {(uint32_t)hle_frame, (uint32_t)stream, size};
+-    if (sizeof header + size > (48u << 20) - written)
++    if (!graphics_streaming && sizeof header + size > (48u << 20) - written)
+         hle_die(NULL, "GS capture exceeded its 48 MiB limit");
+     if (fwrite(header, sizeof header, 1, graphics_trace) != 1 ||
+-        fwrite(data, size, 1, graphics_trace) != 1)
++        (size && fwrite(data, size, 1, graphics_trace) != 1))
+         hle_die(NULL, "cannot write a GS capture record");
+-    written += sizeof header + size;
++    if (!graphics_streaming)
++        written += sizeof header + size;
++}
++
++/* The numbered frame is complete before the timer advances to the next one. */
++void hle_gs_frame_end(void)
++{
++    if (graphics_trace_active() && graphics_streaming) {
++        graphics_record(GS_FRAME, NULL, 0);
++        if (fflush(graphics_trace))
++            hle_die(NULL, "cannot flush the live GS stream");
++    }
+ }
+ 
+ static void graphics_record_dma(enum GraphicsStream stream, uint32_t address, uint32_t count)
+--- a/hle/core/hle_sched.c
++++ b/hle/core/hle_sched.c
+@@ -441,6 +441,10 @@
+ }
+ 
+ /* ------------------------------------------------------------------ time and events */
++#ifndef HLE_PSP
++void hle_gs_frame_end(void);
++#endif
++
+ static uint64_t frame_cycles(void) { return EE_HZ / (uint64_t)hle_vblank_hz; }
+ 
+ void hle_frame_event(void)
+@@ -466,6 +470,9 @@
+ {
+     while (hle_vtime >= next_vblank_start || hle_vtime >= next_vblank_end) {
+         if (next_vblank_start <= next_vblank_end) {
++#ifndef HLE_PSP
++            hle_gs_frame_end();
++#endif
+             hle_frame++;
+             hle_gs_csr |= 0x8;                              /* CSR.VSINT */
+             hle_gs_csr ^= 0x2000;                           /* CSR.FIELD toggles every field */
+--- a/hle/host/hle_host.c
++++ b/hle/host/hle_host.c
+@@ -48,7 +48,9 @@
+ #ifndef HLE_HAVE_EXECINFO
+ # define HLE_HAVE_EXECINFO 0
+ #endif
++#include <errno.h>
+ #include <fcntl.h>
++#include <limits.h>
+ #include <fenv.h>
+ #include <signal.h>
+ #include <stdlib.h>
+@@ -184,11 +186,48 @@
+         }
+ }
+ 
++/* The viewer writes complete 16-bit button masks to a nonblocking pipe. */
++static uint16_t live_pad_read(void)
++{
++    static int initialized, fd = -1;
++    static uint16_t buttons;
++    if (!initialized) {
++        initialized = 1;
++        const char *value = getenv("PS2RC_LIVE_PAD_FD");
++        if (value && *value) {
++            char *end;
++            errno = 0;
++            long parsed = strtol(value, &end, 10);
++            if (errno || *end || parsed < 3 || parsed > INT_MAX ||
++                fcntl((int)parsed, F_SETFL, O_NONBLOCK) < 0)
++                hle_die(NULL, "invalid live pad descriptor");
++            fd = (int)parsed;
++        }
++    }
++    if (fd >= 0) {
++        uint16_t mask;
++        ssize_t n;
++        do {
++            n = read(fd, &mask, sizeof mask);
++            if (n == sizeof mask)
++                buttons = mask;
++        } while (n == sizeof mask || (n < 0 && errno == EINTR));
++        if (n == 0) {
++            close(fd);
++            fd = -1;
++            buttons = 0;
++        } else if (n != -1 || (errno != EAGAIN && errno != EWOULDBLOCK)) {
++            hle_die(NULL, "cannot read a complete live pad mask");
++        }
++    }
++    return buttons;
++}
++
+ uint16_t hle_plat_pad_read(uint8_t sticks[4])
+ {
+     double t = (double)hle_vtime / EE_HZ;
+     if (n_pokes) pokes_apply(t);
+-    uint16_t m = 0;
++    uint16_t m = live_pad_read();
+     for (int i = 0; i < n_pad_ev; i++)
+         if (t >= pad_ev[i].t0 && t < pad_ev[i].t1) {
+             m |= pad_ev[i].m;
+@@ -197,7 +236,7 @@
+     static uint16_t last;
+     static uint8_t last_lx = 0x80, last_ly = 0x80;
+     if (m != last || sticks[2] != last_lx || sticks[3] != last_ly)
+-        LOG("pad (script): buttons %04x left stick %02x,%02x at vtime %.3f s, frame %llu\n", m, sticks[2], sticks[3],
++        LOG("pad (host): buttons %04x left stick %02x,%02x at vtime %.3f s, frame %llu\n", m, sticks[2], sticks[3],
+             t, (unsigned long long)hle_frame);
+     last = m;
+     last_lx = sticks[2];

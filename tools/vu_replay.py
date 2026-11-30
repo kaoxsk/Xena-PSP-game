@@ -1,5 +1,6 @@
 """Functional VU1 replay for investigating GS output captured from the host runtime."""
 from collections import Counter
+from functools import lru_cache
 import math
 import struct
 
@@ -20,6 +21,7 @@ def signed(value, bits=32):
     return (value ^ sign) - sign
 
 
+@lru_cache(maxsize=32768)
 def as_float(bits):
     exp = bits & 0x7F800000
     if not exp:
@@ -33,8 +35,11 @@ def as_bits(value):
     return U32.unpack(F32.pack(max(-MAX_FLOAT, min(MAX_FLOAT, value))))[0]
 
 
+LANES = tuple(tuple(lane for lane in range(4) if mask & (8 >> lane)) for mask in range(16))
+
+
 def lanes(mask):
-    return (lane for lane in range(4) if mask & (8 >> lane))
+    return LANES[mask]
 
 
 class VectorUnit:
@@ -76,17 +81,20 @@ class VectorUnit:
 
         result = []
         mac = self.mac
+        sets_mac = op.sets_mac()
         for lane in lanes(14 if base in ("OPMULA", "OPMSUB") else op.dest):
             a_raw = source[lane]
-            a = as_float(a_raw)
-            b = as_float(self.i if op.src2 == "i" else self.q if op.src2 == "q" else other[op.bc if op.bc >= 0 else lane])
             if base == "ITOF":
                 bits = as_bits(signed(a_raw) / (1 << op.shift))
             elif base == "FTOI":
+                a = as_float(a_raw)
                 bits = math.trunc(max(-2147483648, min(2147483647, a * (1 << op.shift)))) & MASK32
             elif base == "ABS":
                 bits = a_raw & 0x7FFFFFFF
             else:
+                a = as_float(a_raw)
+                scalar = self.i if op.src2 == "i" else self.q if op.src2 == "q" else other[op.bc if op.bc >= 0 else lane]
+                b = as_float(scalar)
                 if base == "ADD":
                     value = a + b
                 elif base == "SUB":
@@ -110,7 +118,7 @@ class VectorUnit:
                 else:
                     raise ValueError(f"Unsupported VU upper opcode {op.name}")
                 bits = as_bits(value)
-                if op.sets_mac():
+                if sets_mac:
                     flag = 8 >> lane
                     mac &= ~(flag * 0x1111)
                     if bits & 0x80000000:
@@ -123,7 +131,7 @@ class VectorUnit:
                         mac |= flag << 12
             result.append((lane, bits))
         destination = self.acc if op.writes_acc() else self.vf[op.ft if base in ("ITOF", "FTOI", "ABS") else op.fd]
-        return ("vector", (destination, result, mac if op.sets_mac() else None))
+        return ("vector", (destination, result, mac if sets_mac else None))
 
     def integer(self, reg, value, branch_latency=False):
         if not reg:
@@ -281,7 +289,7 @@ class VectorUnit:
 
 
 class VectorReplay:
-    def __init__(self, sink, through_frame):
+    def __init__(self, sink, through_frame=None):
         self.sink = sink
         self.vu = VectorUnit(sink)
         self.through_frame = through_frame
@@ -306,7 +314,7 @@ class VectorReplay:
 
     def vif(self, frame, cmd, count, imm):
         self.sink.vif(frame, cmd, count, imm)
-        if frame > self.through_frame:
+        if self.through_frame is not None and frame > self.through_frame:
             return
         if cmd == 1:
             self.cl, self.wl = imm & 0xFF, (imm >> 8) or 256
@@ -331,7 +339,7 @@ class VectorReplay:
                 raise ValueError(f"Frame {frame}, VIF command {cmd:#x}, VU PC {self.vu.pc:#x}: {e}") from e
 
     def payload(self, frame, cmd, count, imm, data):
-        if frame > self.through_frame:
+        if self.through_frame is not None and frame > self.through_frame:
             return
         if cmd == 0x4A:
             self.vu.upload(imm & 0x7FF, data)

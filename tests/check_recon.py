@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -11,7 +12,7 @@ from ps2rc.convert.disc import DiscFile, SECTOR, synthetic_meta
 from ps2rc.pack import Pack
 
 from tools.recon import DVP_OVERLAY_TYPE, check_host_boot, executable_section_kind, host_test, instruction_summary, prepare
-from tools.gs_trace import Stats, replay
+from tools.gs_trace import FRAME_END, Stats, records, replay
 
 
 EXAMPLE_ELF = Path(os.environ["EXAMPLE_ELF"])
@@ -138,6 +139,23 @@ class ReconTest(unittest.TestCase):
                     replay(stream, stats)
                 self.assertEqual(stats.registers[3, 5], 1)
                 self.assertEqual(stats.draws[4, 1], 1)
+                with tempfile.TemporaryFile() as stream:
+                    env = {**os.environ, "PS2RC_GS_STREAM_FD": str(stream.fileno())}
+                    subprocess.run(
+                        [work / "host/ps2rc_host", "--elf", work / "disc/SLES_545.41",
+                         "--disc", work / "disc", "--discmap", work / "discmap.txt",
+                         "--max-frames", "3", "--max-seconds", "5", "--psp-layout",
+                         "--log", work / "live.log"],
+                        env=env, cwd=work, pass_fds=(stream.fileno(),), check=True, timeout=10,
+                        stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT,
+                    )
+                    stream.seek(0)
+                    markers = [frame for frame, channel, _ in records(stream) if channel == FRAME_END]
+                    self.assertEqual(markers, [0, 1, 2])
+                    stream.seek(0)
+                    live_stats = Stats()
+                    replay(stream, live_stats)
+                    self.assertEqual(live_stats.draws[4, 1], 1)
             boot = (work / "boot.log").read_text()
             self.assertIn("MILESTONE example_frame", boot)
             self.assertIn("state 90afa006 000006ea c069b4d7 00011242 fffff8da", boot)

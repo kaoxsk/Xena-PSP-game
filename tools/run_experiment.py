@@ -13,7 +13,8 @@ import tomllib
 
 PROJECT = Path(__file__).resolve().parents[1]
 UPSTREAM_REV = "8cd56bb6feee32f963d6e430ff0eda85565d1005"
-PATCHES = ("ps2rc-irx-bss.patch", "ps2rc-ee-timers.patch", "ps2rc-gs-capture.patch")
+PATCHES = ("ps2rc-irx-bss.patch", "ps2rc-ee-timers.patch", "ps2rc-gs-capture.patch",
+           "ps2rc-gs-live.patch")
 PROFILE_FILES = ("hooks.def", "mmio.txt", "callbacks.txt", "hle_xena_cd.c")
 BOOT_PAD = (
     "0.3-0.8:4000,1-1.5:0008,2-2.5:4000,3-3.5:0008,5-5.5:4000,"

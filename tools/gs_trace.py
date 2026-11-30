@@ -7,23 +7,26 @@ from pathlib import Path
 MAGIC = b"PS2G\x01\x00\x00\x00"
 RECORD = struct.Struct("<III")
 QWORD = struct.Struct("<QQ")
-PRIVILEGED, VIF1, GIF_PATH3 = 0, 1, 3
+PRIVILEGED, VIF1, FRAME_END, GIF_PATH3 = 0, 1, 2, 3
 
 
 def records(stream):
     if stream.read(len(MAGIC)) != MAGIC:
         raise ValueError("Wrong GS capture signature or version")
     previous_frame = 0
+    previous_closed = False
     while header := stream.read(RECORD.size):
         if len(header) != RECORD.size:
             raise ValueError("Truncated GS capture header")
         frame, channel, size = RECORD.unpack(header)
-        if frame < previous_frame or not 0 < size <= 4096 or size % 4:
+        valid_size = size == 0 if channel == FRAME_END else 0 < size <= 4096 and size % 4 == 0
+        if frame < previous_frame or (frame == previous_frame and previous_closed) or not valid_size:
             raise ValueError(f"Invalid record at frame {frame}")
         data = stream.read(size)
         if len(data) != size:
             raise ValueError(f"Truncated record at frame {frame}")
         previous_frame = frame
+        previous_closed = channel == FRAME_END
         yield frame, channel, data
 
 
@@ -41,8 +44,17 @@ class GifDecoder:
     def feed(self, frame, data):
         self.data.extend(data)
         usable = len(self.data) & ~15
-        for pos in range(0, usable, 16):
+        pos = 0
+        while pos < usable:
+            if self.count and self.format >= 2:
+                blocks = min(self.count, (usable - pos) // 16)
+                end = pos + 16 * blocks
+                self.sink.image(frame, self.path, self.data[pos:end])
+                self.count -= blocks
+                pos = end
+                continue
             low, high = QWORD.unpack_from(self.data, pos)
+            pos += 16
             if not self.count:
                 loops = low & 0x7FFF
                 nreg = ((low >> 60) & 15) or 16
@@ -53,9 +65,6 @@ class GifDecoder:
                 self.count = loops * nreg if self.format < 2 else loops
                 if self.format == 0 and (low >> 46) & 1:
                     self.sink.register(frame, self.path, 0, (low >> 47) & 0x7FF)
-            elif self.format >= 2:
-                self.sink.image(frame, self.path, self.data[pos:pos + 16])
-                self.count -= 1
             elif self.format == 1:
                 self.write(frame, low)
                 if self.count:
@@ -176,7 +185,10 @@ def replay(stream, sink, through_frame=None):
         if through_frame is not None and next_frame > through_frame:
             return
         frame = next_frame
-        if channel == PRIVILEGED and len(data) == 16:
+        if channel == FRAME_END:
+            sink.end_frame(frame)
+            frame = None
+        elif channel == PRIVILEGED and len(data) == 16:
             off, size, value = struct.unpack("<IIQ", data)
             sink.privileged(frame, off, size, value)
         elif channel == VIF1:

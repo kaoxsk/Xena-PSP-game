@@ -3,7 +3,7 @@ from io import BytesIO
 import struct
 import unittest
 
-from tools.gs_trace import GIF_PATH3, MAGIC, PRIVILEGED, QWORD, RECORD, VIF1, Stats, replay
+from tools.gs_trace import FRAME_END, GIF_PATH3, MAGIC, PRIVILEGED, QWORD, RECORD, VIF1, Stats, replay
 
 
 def record(frame, channel, data):
@@ -29,6 +29,14 @@ class EventLog(Stats):
 
 
 class GsTraceTest(unittest.TestCase):
+    def test_frame_marker_completes_frame_before_next_draw(self):
+        data = MAGIC + record(2, FRAME_END, b"") + record(3, FRAME_END, b"")
+        sink = EventLog()
+        replay(BytesIO(data), sink)
+        self.assertEqual(sink.visited_frames, [2, 3])
+        with self.assertRaisesRegex(ValueError, "Invalid record"):
+            replay(BytesIO(data + record(3, GIF_PATH3, bytes(16))), EventLog())
+
     def test_vif_direct_spans_records_and_gif_reglist_discards_padding(self):
         tag = 1 | (1 << 15) | (1 << 58) | (3 << 60)
         gif = QWORD.pack(tag, 0x510) + QWORD.pack(0x14, 0x80302010) + QWORD.pack(0x200010, 0xFFFF)

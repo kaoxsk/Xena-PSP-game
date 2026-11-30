@@ -28,7 +28,10 @@ class Preview:
     def __init__(self, output, frames):
         self.output = output
         self.frames = frames
-        self.render_frames = {frame - delta for frame in frames for delta in range(3) if frame >= delta}
+        self.render_frames = (
+            {frame - delta for frame in frames for delta in range(3) if frame >= delta}
+            if frames is not None else None
+        )
         self.stats = Counter()
         self.regs = [0] * 128
         self.priv = {}
@@ -37,6 +40,7 @@ class Preview:
         self.queued = deque(maxlen=3)
         self.fan_first = None
         self.last_target = None
+        self.dirty = False
         self.vram = Memory()
         self.transfer = None
         self.upload = bytearray()
@@ -49,7 +53,7 @@ class Preview:
         if reg == 0:
             self.queued.clear()
             self.fan_first = None
-        elif frame in self.render_frames and reg in (4, 5, 12, 13):
+        elif reg in (4, 5, 12, 13) and (self.render_frames is None or frame in self.render_frames):
             self.vertex(reg, value)
         elif reg == 0x53:
             self.start_upload(value & 3)
@@ -141,9 +145,8 @@ class Preview:
         ymax = min(DIMENSION, ((scissor >> 48) & 0x7FF) + 1, math.ceil(max(v.y for v in vertices)))
         if xmin >= xmax or ymin >= ymax:
             return
-        yy, xx = np.mgrid[ymin:ymax, xmin:xmax].astype(np.float32)
-        xx += 0.5
-        yy += 0.5
+        yy = np.arange(ymin, ymax, dtype=np.float32)[:, None] + 0.5
+        xx = np.arange(xmin, xmax, dtype=np.float32)[None, :] + 0.5
         if len(vertices) == 2:
             a, b = vertices
             covered = (xx >= min(a.x, b.x)) & (xx < max(a.x, b.x)) & (yy >= min(a.y, b.y)) & (yy < max(a.y, b.y))
@@ -265,10 +268,10 @@ class Preview:
         if not np.any(covered):
             return
         src = np.clip(color[covered], 0, 255)
-        dst = target[covered].astype(np.float32)
         if prim & 0x40:
             alpha = self.regs[0x42 + ctx]
             a, b, c, d = ((alpha >> (2 * i)) & 3 for i in range(4))
+            dst = target[covered].astype(np.float32)
             colors = (src[:, :3], dst[:, :3], 0, 0)
             factor = (src[:, 3:4], dst[:, 3:4], (alpha >> 32) & 255, 0)[c]
             src[:, :3] = (colors[a] - colors[b]) * factor / 128 + colors[d]
@@ -279,6 +282,7 @@ class Preview:
         if not (zbuf >> 32) & 1:
             zregion[covered] = np.broadcast_to(depth, covered.shape)[covered]
         self.last_target = base
+        self.dirty = True
 
 
 def main():

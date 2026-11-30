@@ -1,6 +1,6 @@
 # Portage expérimental PS2 → PSP
 
-Le projet vise le disque européen SLES-54541 PAL 1.02 pour PPSSPP sur iOS en mode interpréteur. Le prototype Linux atteint la première scène et un visualiseur affiche les premiers écrans pendant son exécution.
+Le projet vise le disque européen SLES-54541 PAL 1.02 pour PPSSPP sur iOS en mode interpréteur. Les prototypes Linux et PSP atteignent le menu « Start a Game ». Le prototype PSP a été testé dans PPSSPP sur Linux sans JIT.
 
 [Guide de reprise et de reconstruction privée](REPRISE.md)
 
@@ -12,9 +12,9 @@ Le projet vise le disque européen SLES-54541 PAL 1.02 pour PPSSPP sur iOS en mo
 - L'analyse privée du disque confirme les 460 fichiers, la taille de l'exécutable et les bornes ELF du profil. Le segment chargeable contient une section `.vutext` après `.text`. Pour la traduction EE initiale, le microcode reste dans les données invitées. Les sections DVP non chargeables sont recensées séparément.
 - La compilation Linux expérimentale démarre le jeu et passe l'initialisation du noyau (`_InitSys`) et du bus SIF via les modèles PS2RC. Une adaptation privée de la lecture CD/DVD permet au jeu de parcourir ses secteurs ISO9660. Le jeu détecte une manette et initialise une carte mémoire de test.
 - Le module IOP du système de fichiers RenderWare est recompilé depuis le disque dans l'espace privé. Il répond aux appels RPC testés. Le prototype transfère les données et signale la fin de lecture au programme PS2. Le jeu configure le mode PAL et lance des transferts GIF et VIF.
-- Le prototype Linux relie le module audio à un modèle SPU2 et fait avancer ses minuteries avec le temps virtuel. Après adaptation de l'interruption du compteur matériel EE, le jeu a chargé les ressources de l'interface, les scripts de démarrage et la première carte.
-- Un essai privé borné à 60 secondes virtuelles a compté 2 078 appels à la routine de mise à jour de la scène et confirmé que le jeu lisait des pressions simulées pendant cette phase.
-- Le prototype privé rejoue les transferts VIF1 et exécute un sous-ensemble du microcode VU1 pour obtenir les sommets envoyés au GS. Le rendu logiciel hors ligne affiche le choix de langue, l'invite de création d'une sauvegarde et des éléments de l'interface après chargement de la carte, avec des textures directes et à palette. Le rendu en temps réel, l'audio et le fonctionnement sur PSP restent à valider.
+- Le prototype Linux relie le module audio à un modèle SPU2 et fait avancer ses minuteries avec le temps virtuel. L'adaptation de l'interruption du compteur matériel EE a permis de charger les ressources de l'interface et les scripts de démarrage.
+- Un essai privé borné à 60 secondes virtuelles a compté 2 078 appels à la routine de mise à jour de scène et confirmé que le jeu lisait des pressions simulées. Cette routine tourne également dans le menu principal.
+- Le prototype privé traite les transferts VIF1 et exécute un sous-ensemble du microcode VU1 pour obtenir les sommets envoyés au GS. Les captures montrent le choix de langue, l'invite de création d'une sauvegarde et le menu « Start a Game ». L'affichage d'une carte jouable, l'audio et la fluidité sur iPhone restent à valider.
 - Un appui simulé sur Droite puis Croix a sélectionné le français, confirmé par le texte de l'invite suivante. Xena a créé ses fichiers initiaux sur une carte mémoire Linux de test. Un second démarrage a retrouvé ces fichiers et relu les métadonnées. La sauvegarde et le rechargement de la progression en cours de partie restent à valider.
 - Le runtime Linux transmet les commandes graphiques au visualiseur à la fin de chaque image. Le traitement VIF1 et VU1 en C produit les mêmes paquets GIF que le modèle Python sur la capture testée. La fenêtre affiche le menu de langue et l'invite de sauvegarde à environ 3 images par seconde. La rastérisation reste en Python et le dessin PSP reste à intégrer.
 

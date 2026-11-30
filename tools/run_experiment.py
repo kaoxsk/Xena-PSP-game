@@ -166,7 +166,9 @@ def main():
     parser.add_argument("--jobs", type=int, choices=range(1, 7), default=2)
     parser.add_argument("--frames", type=int)
     parser.add_argument("--pad", help="Séquence de boutons en temps virtuel")
-    parser.add_argument("--psp-software", action="store_true", help="Afficher le diagnostic PSP via le rasteriseur logiciel")
+    graphics = parser.add_mutually_exclusive_group()
+    graphics.add_argument("--psp-software", action="store_true", help="Afficher le diagnostic PSP via le rasteriseur logiciel")
+    graphics.add_argument("--psp-headless", action="store_true", help="Tester le moteur PSP sans traiter les commandes graphiques")
     parser.add_argument("--capture", action="store_true", help="Capturer les commandes graphiques sous Linux")
     args = parser.parse_args()
     try:
@@ -183,8 +185,8 @@ def main():
             raise ValueError("Choisir un dossier de travail hors d'un dépôt Git.")
         if (args.capture and args.target != "host") or (args.frames is not None and args.frames < 1):
             raise ValueError("La capture est réservée à Linux et la limite d'images doit être positive.")
-        if args.psp_software and args.target != "psp":
-            raise ValueError("Le rendu logiciel PSP requiert la cible psp.")
+        if (args.psp_software or args.psp_headless) and args.target != "psp":
+            raise ValueError("Les options de rendu PSP requièrent la cible psp.")
         os.umask(0o077)
         work.mkdir(mode=0o700)
         (work / "logs").mkdir()
@@ -208,6 +210,8 @@ def main():
                      "--cfg", "pace=0", "--cfg", "screen=0", "--cfg", "results=1"]
             if args.psp_software:
                 stage.extend(("--cfg", "gs_software=1"))
+            elif args.psp_headless:
+                stage.extend(("--cfg", "gs_headless=1"))
             if args.pad is not None:
                 stage.extend(("--cfg", f"pad_script={args.pad}"))
             run_logged(work, "stage", stage, source, env, 180)

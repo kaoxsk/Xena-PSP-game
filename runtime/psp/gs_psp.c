@@ -420,6 +420,13 @@ static void present(void)
 
 void hle_pack_gs_data(unsigned stream, const void *data, uint32_t size)
 {
+    static int headless = -1;
+    if (headless < 0) {
+        const char *option = hle_cfg_get("gs_headless");
+        headless = option && strcmp(option, "1") == 0;
+    }
+    if (headless)
+        return;
     if (stream == GS_PRIV || (stream == GS_FRAME && !gs.started) || !start_receiver())
         return;
     if (stream == GS_VIF1) {

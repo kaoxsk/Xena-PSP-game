@@ -113,16 +113,27 @@ jobs:
           ./ppsspp.AppImage --appimage-extract >/dev/null
           sed -i 's/^SDL_AUDIODRIVER=.*/SDL_AUDIODRIVER=dummy/' squashfs-root/.env
           cp -a example example-software
+          cp -a example example-headless
+          printf '\ngs_headless=1\n' >> example-headless/ps2rc.cfg
           printf '\ngs_software=1\n' >> example-software/ps2rc.cfg
-          check_frame() {
-            local game="$1" renderer="$2" status=0
+          run_example() {
+            local game="$1" status=0
             timeout -k 2 25 xvfb-run -a ./squashfs-root/AppRun -i "$PWD/$game/EBOOT.PBP" > "$game/ppsspp.log" 2>&1 || status=$?
             if [[ $status != 0 && $status != 124 && $status != 137 ]] || [[ ! -s "$game/session.log" ]]; then
               cat "$game/ppsspp.log"
               return 1
             fi
+          }
+          check_frame() {
+            local game="$1" renderer="$2"
+            run_example "$game"
             grep "^MILESTONE PSP $renderer first graphics frame" "$game/session.log"
             python3 tests/check_ppsspp_frame.py "$game/shot_1_results.bmp"
           }
           check_frame example GE
           check_frame example-software software
+          run_example example-headless
+          grep '^result=main_loop end=limit code=0' example-headless/session.log
+          if grep -q '^MILESTONE PSP .* first graphics frame' example-headless/session.log; then
+            exit 1
+          fi

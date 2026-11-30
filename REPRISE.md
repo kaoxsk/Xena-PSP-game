@@ -11,7 +11,7 @@ Le projet vise SLES-54541 PAL 1.02 et PPSSPP sur iPhone sans JIT. Cette branche 
 - **PSP.** Le moteur GE reçoit les commandes GIF et VIF1 en direct. Sous PPSSPP 1.20.4 sur Linux en mode interpréteur, le test synthétique affiche les deux motifs texturés après avoir changé de tampon. Avec l'ISO privée, le moteur GE présente 30 images et le fond du menu. Le rasteriseur logiciel PSP affiche aussi les premiers éléments du menu de langue. Le rendu présente encore des différences de filtrage. La carte, les performances et la jouabilité sur iPhone restent à vérifier.
 - **GitHub Actions.** Le workflow compile l'exemple PS2RC, teste le traitement IOP et graphique sur données synthétiques et vérifie les pixels des rendus GE et logiciel dans PPSSPP avec `-i`. [Workflow public](https://github.com/kaoxsk/Xena-PSP-game/actions/workflows/recon.yml)
 
-Un essai PSP en mode interpréteur a franchi la sélection de langue et atteint le chargement de la première carte avec le traitement graphique désactivé. L’accélération de deux attentes du jeu avance le temps virtuel jusqu’au prochain événement du noyau. La première vérifie aussi que le jeu n’a pas installé de callback dans la boucle. Le scénario avec dessin est resté plus lent. L'entrée en partie et le rendu de la carte sur PSP demandent encore des vérifications.
+Un essai PSP en mode interpréteur avec le traitement graphique désactivé a franchi la sélection de langue, chargé la première carte et exécuté 56 mises à jour de la scène entre les images 926 et 980. L’accélération de deux attentes du jeu avance le temps virtuel jusqu’au prochain événement du noyau. La première vérifie aussi que le jeu n’a pas installé de callback dans la boucle. Le scénario avec dessin est resté plus lent. L'affichage de la carte et les commandes en cours de partie demandent encore des vérifications.
 
 ## Reconstruire depuis un dossier vide
 
@@ -70,6 +70,12 @@ PPSSPPSDL -i /tmp/xena-psp/psp-probe/EBOOT.PBP
 Garder le dossier `psp-probe` entier dans l'espace privé. Le journal `session.log` se trouve à côté de l'EBOOT. Les jalons, la fin du journal et la cause de sortie permettent de distinguer un démarrage, une limite de test et un échec. L'artefact du workflow public est celui de l'exemple PS2RC.
 
 Ajouter `--psp-software --frames 12` pour refaire l'essai des premières images du menu avec le rasteriseur logiciel PSP. Avec `results=1`, PS2RC enregistre une capture `shot_*_results.bmp` lors de la sortie du test. Un scénario de commandes PSP peut être fourni avec `--pad '0.18-0.24:0020,0.32-0.48:4000'`. La configuration du paquet contient alors une pression sur Droite, puis sur Croix, en temps virtuel.
+
+Pour vérifier le moteur du jeu seul, ajouter `--psp-headless --frames 980` et fournir la séquence ci-dessous à `--pad`. L'essai réussi s'arrête à la limite prévue avec `result=main_loop` et un nombre positif de mises à jour. Ce jalon permet de vérifier le chargement de la carte séparément de son affichage.
+
+```text
+0.3-0.8:4000,1-1.5:0008,2-2.5:4000,3-3.5:0008,5-5.5:4000,8-8.5:0008,12-12.5:4000,18-18.5:0008
+```
 
 Pour isoler le défaut graphique GE, une capture privée des commandes à la sortie du jeu sous PPSSPP a été rejouée sous Linux. Les deux décodeurs ont produit les mêmes 9 075 écritures de registres GIF et les mêmes données de texture. Les six transferts ont donné les mêmes octets en mémoire GS. Le rejeu sous Linux et le rasteriseur logiciel sur PSP retrouvent des éléments du menu sur ces premières images.
 

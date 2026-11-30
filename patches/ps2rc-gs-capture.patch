@@ -1,0 +1,168 @@
+--- a/hle/core/hle_mmio.c
++++ b/hle/core/hle_mmio.c
+@@ -12,6 +12,7 @@
+  * 0x0000-0x3FFF, hle_spr == hle_ram) and the uncached/KSEG mirrors. hle_plat_note_mmio records who accessed hardware
+  * (host profiling run -> the dynamic part of the trap set).
+  */
++#include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+ #include "hle.h"
+@@ -158,6 +159,108 @@
+     }
+ }
+ 
++/* Host-only capture of the input streams, kept separate from the DMA timing model. */
++#ifndef HLE_PSP
++enum GraphicsStream { GS_PRIV = 0, GS_VIF1 = 1, GS_GIF = 3 };
++static FILE *graphics_trace;
++static unsigned graphics_frame_limit;
++static int graphics_trace_initialized;
++
++static int graphics_trace_active(void)
++{
++    if (!graphics_trace_initialized) {
++        graphics_trace_initialized = 1;
++        const char *file = getenv("PS2RC_GS_CAPTURE");
++        if (file && *file) {
++            graphics_trace = fopen(file, "wb");
++            if (!graphics_trace || fwrite("PS2G\x01\x00\x00\x00", 1, 8, graphics_trace) != 8)
++                hle_die(NULL, "cannot write GS capture");
++            const char *limit = getenv("PS2RC_GS_LAST_FRAME");
++            graphics_frame_limit = limit ? (unsigned)strtoul(limit, NULL, 10) : 1024;
++        }
++    }
++    return graphics_trace && hle_frame <= graphics_frame_limit;
++}
++
++static void graphics_record(enum GraphicsStream stream, const void *data, uint32_t size)
++{
++    static uint32_t written = 8;
++    if (!size)
++        return;
++    uint32_t header[3] = {(uint32_t)hle_frame, (uint32_t)stream, size};
++    if (sizeof header + size > (48u << 20) - written)
++        hle_die(NULL, "GS capture exceeded its 48 MiB limit");
++    if (fwrite(header, sizeof header, 1, graphics_trace) != 1 ||
++        fwrite(data, size, 1, graphics_trace) != 1)
++        hle_die(NULL, "cannot write a GS capture record");
++    written += sizeof header + size;
++}
++
++static void graphics_record_dma(enum GraphicsStream stream, uint32_t address, uint32_t count)
++{
++    uint8_t block[4096];
++    while (count) {
++        uint32_t capacity = sizeof block / 16;
++        uint32_t copied = count < capacity ? count : capacity;
++        for (uint32_t i = 0; i < copied; i++, address += 16) {
++            const uint8_t *data = dma_qw(address);
++            if (!data)
++                hle_die(NULL, "unmapped source address %08x in graphics DMA capture", address);
++            memcpy(block + 16 * i, data, 16);
++        }
++        graphics_record(stream, block, 16 * copied);
++        count -= copied;
++    }
++}
++
++static void graphics_dma(enum GraphicsStream stream, uint32_t base, uint32_t chcr,
++                         uint32_t madr, uint32_t qwc, uint32_t tadr)
++{
++    unsigned mode = (chcr >> 2) & 3u;
++    if (mode == 0) {
++        graphics_record_dma(stream, madr, qwc);
++        return;
++    }
++    unsigned depth = (chcr >> 4) & 3u;
++    if (mode != 1 || depth > 2)
++        hle_die(NULL, "unsupported graphics DMA capture configuration %08x", chcr);
++    uint32_t returns[2] = {R(base + 0x40), R(base + 0x50)};
++    for (unsigned i = 0; i < 8192; i++) {
++        uint32_t tag[4];
++        const uint8_t *packet = dma_qw(tadr);
++        if (!packet)
++            hle_die(NULL, "unmapped graphics DMA tag %08x", tadr);
++        memcpy(tag, packet, sizeof tag);
++        qwc = tag[0] & 0xffffu;
++        unsigned id = (tag[0] >> 28) & 7u;
++        uint32_t inline_data = tadr + 16;
++        uint32_t end_data = inline_data + 16 * qwc;
++        if (chcr & 0x40u)
++            graphics_record(stream, tag + 2, 8);
++        graphics_record_dma(stream, id == 0 || id == 3 || id == 4 ? tag[1] : inline_data, qwc);
++        if (id == 0 || id == 7 || ((chcr & 0x80u) && (tag[0] >> 31)))
++            return;
++        switch (id) {
++        case 1: tadr = end_data; break;
++        case 2: tadr = tag[1]; break;
++        case 3: case 4: tadr = inline_data; break;
++        case 5:
++            if (depth == 2)
++                hle_die(NULL, "graphics DMA source chain overflow");
++            returns[depth++] = end_data;
++            tadr = tag[1];
++            break;
++        case 6:
++            if (!depth)
++                return;
++            tadr = returns[--depth];
++            break;
++        }
++    }
++    hle_die(NULL, "graphics DMA chain exceeded 8192 tags");
++}
++#endif
++
+ static uint64_t tagword(uint32_t a)
+ {
+     uint64_t v = 0x70000000ull << 0;                 /* unreadable tag: id 7 (end) */
+@@ -175,6 +278,10 @@
+     int mode = (chcr >> 2) & 3;
+     dma_kicks[ch]++;
+     VVLOG("DMA kick %s chcr %08x madr %08x qwc %x tadr %08x sadr %08x\n", chan_name[ch], chcr, madr, qwc, tadr, sadr);
++#ifndef HLE_PSP
++    if ((ch == 1 || ch == 2) && graphics_trace_active())
++        graphics_dma(ch == 1 ? GS_VIF1 : GS_GIF, b, chcr, madr, qwc, tadr);
++#endif
+     if (ch == 9) {                                   /* toSPR */
+         if (mode == 0) {
+             spr_copy_to(sadr, madr, qwc);
+@@ -415,6 +522,12 @@
+     }
+     if (pa >= 0x12000000u && pa < 0x12002000u) {
+         uint32_t off = pa & 0x1FFF;
++#ifndef HLE_PSP
++        if (graphics_trace_active()) {
++            uint64_t entry[2] = {(uint64_t)off | ((uint64_t)size << 32), v};
++            graphics_record(GS_PRIV, entry, sizeof entry);
++        }
++#endif
+         if ((off & ~7u) == 0x1000) {                 /* CSR: write 1 clears SIGNAL/FINISH/HSINT/VSINT/EDWINT */
+             hle_gs_csr &= ~((uint32_t)v & 0x1Fu);
+             if (v & 0x200) LOG("GS CSR reset\n");
+@@ -542,6 +655,10 @@
+     hle_plat_note_mmio(ra, a);
+     hle_stat_mmio++;
+     uint32_t pa = (a >> 28) >= 0xA ? a & 0x1FFFFFFFu : a;
++#ifndef HLE_PSP
++    if (pa >= 0x10005000u && pa < 0x10007000u && graphics_trace_active())
++        graphics_record(pa < 0x10006000u ? GS_VIF1 : GS_GIF, s, 16);
++#endif
+     if (pa >= 0x10005000u && pa < 0x10006000u) {        /* VIF1 FIFO: only MSKPATH3 codes matter (PATH3 model) */
+         for (int i = 0; i < 4; i++)
+             if (((s->w[i] >> 24) & 0x7F) == 0x06) path3_masked = (s->w[i] >> 15) & 1;
+@@ -555,6 +672,13 @@
+ 
+ void hle_mmio_report(void)
+ {
++#ifndef HLE_PSP
++    if (graphics_trace) {
++        if (fclose(graphics_trace))
++            LOG("Error closing GS capture\n");
++        graphics_trace = NULL;
++    }
++#endif
+     LOG("slow memory path by class: RAM-above-end %llu, uncached mirror %llu, KSEG %llu, scratchpad %llu, VU mem %llu, "
+         "register/other %llu (128-bit %llu)\n", (unsigned long long)hle_memtrap_class[0],
+         (unsigned long long)hle_memtrap_class[1], (unsigned long long)hle_memtrap_class[2],

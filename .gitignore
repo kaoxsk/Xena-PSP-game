@@ -12,6 +12,7 @@ work/
 *.PBP
 *.pbp
 *.prx
+*.ps2g
 *.o
 local.toml
 pack.local.toml

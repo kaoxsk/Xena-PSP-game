@@ -1,6 +1,6 @@
 # Portage expérimental PS2 → PSP
 
-Le projet vise le disque européen SLES-54541 PAL 1.02 pour PPSSPP sur iOS en mode interpréteur. Le prototype Linux démarre l'exécutable PS2 et atteint les mises à jour de la première scène en mode sans affichage.
+Le projet vise le disque européen SLES-54541 PAL 1.02 pour PPSSPP sur iOS en mode interpréteur. Le prototype Linux atteint la première scène. Un outil expérimental de rejeu hors ligne produit les premières images de l'interface.
 
 ## État des essais
 
@@ -11,8 +11,8 @@ Le projet vise le disque européen SLES-54541 PAL 1.02 pour PPSSPP sur iOS en mo
 - La compilation Linux expérimentale démarre le jeu et passe l'initialisation du noyau (`_InitSys`) et du bus SIF via les modèles PS2RC. Une adaptation privée de la lecture CD/DVD permet au jeu de parcourir ses secteurs ISO9660. Le jeu détecte une manette et initialise une carte mémoire de test. Les sauvegardes restent à valider en jeu.
 - Le module IOP du système de fichiers RenderWare est recompilé depuis le disque dans l'espace privé. Il répond aux appels RPC testés. Le prototype transfère les données et signale la fin de lecture au programme PS2. Le jeu configure le mode PAL et lance des transferts GIF et VIF.
 - Le prototype Linux relie le module audio à un modèle SPU2 et fait avancer ses minuteries avec le temps virtuel. Après adaptation de l'interruption du compteur matériel EE, le jeu a chargé les ressources de l'interface, les scripts de démarrage et la première carte.
-- Un essai privé borné à 60 secondes virtuelles a compté 2 078 appels à la routine de mise à jour de la scène et confirmé que le jeu lisait des pressions simulées pendant cette phase. La réaction visible aux commandes, le rendu, la sortie audio et le fonctionnement sur PSP restent à valider.
-- L'échantillonnage des transferts graphiques a trouvé des écritures de sommets directement adressées au GS ainsi que des commandes VIF1 de chargement de microcode et de données. Les paquets directs donnent un point de départ pour les premiers essais de rendu. Le modèle matériel Linux termine actuellement les transferts sans dessiner leur contenu.
+- Un essai privé borné à 60 secondes virtuelles a compté 2 078 appels à la routine de mise à jour de la scène et confirmé que le jeu lisait des pressions simulées pendant cette phase.
+- Le prototype privé rejoue les transferts VIF1 et exécute un sous-ensemble du microcode VU1 pour obtenir les sommets envoyés au GS. Un rendu logiciel hors ligne a produit des images lisibles du choix de langue et de l'invite de création d'une sauvegarde. Le rendu de la scène complète, l'audio et le fonctionnement sur PSP restent à valider.
 
 ## Analyse privée sur Codex Cloud
 
@@ -26,6 +26,12 @@ PYTHONPATH=/chemin/vers/PS2RC python3 tools/recon.py /chemin/prive/disque.iso \
 Sans option, le script écrit `recon.json`. Il confirme BOOT2, VER et VMODE, et compare les dimensions du fichier et de l'ELF avec le relevé initial. Il indique les instructions décodées, les indices d'appels système et d'accès matériels, les fichiers candidats IOP et Lua, les marqueurs ELF et les paquets VIF MPG plausibles. Une instruction peut être mal classée si la section code contient des données. Un nom, un motif ou un chargement d'adresse demande une vérification par désassemblage ou par trace d'exécution.
 
 Avec `--extract` et un nouveau dossier, le script extrait les fichiers, conserve les indices de secteurs pour le runtime et écrit un `pack.toml` privé fondé sur l'ELF mesuré, avec son SHA-256. Avec `--host`, il enchaîne sur la traduction exacte `v0`, la compilation Linux et un essai borné, avec des journaux privés. Le profil initial requiert une section `.text` et un seul segment chargeable. Une section exécutable supplémentaire non reconnue appelle un examen du rapport avant traduction.
+
+### Capture graphique sous Linux
+
+`patches/ps2rc-gs-capture.patch` s'applique à la révision PS2RC indiquée ci-dessus avant la compilation du runtime hôte. Pour enregistrer les entrées du GS et du VIF1, lancer le runtime avec `PS2RC_GS_CAPTURE` pointant vers un nouveau fichier `.ps2g` dans l'espace privé. `PS2RC_GS_LAST_FRAME` fixe la dernière image à capturer et vaut 1 024 par défaut. La capture s'arrête sur une erreur explicite si elle dépasse 48 Mio. Garder les traces et les images dans l'espace privé, car elles peuvent contenir des textures, du microcode et d'autres données du jeu.
+
+`python3 tools/gs_trace.py /chemin/prive/trace.ps2g` lit les paquets GIF directs et établit les comptes des commandes VIF1, des écritures de sommets et des transferts de textures. `--through-frame` borne ce relevé. Ce décodeur ne lance pas le microcode vectoriel. Le workflow public compile le support de capture et vérifie le décodeur à partir de paquets synthétiques.
 
 ## Décisions de portage à valider sur le disque
 

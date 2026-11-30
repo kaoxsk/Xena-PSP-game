@@ -11,11 +11,13 @@ Le projet vise SLES-54541 PAL 1.02 et PPSSPP sur iPhone sans JIT. Cette branche 
 - **PSP.** Le moteur GE reçoit les commandes GIF et VIF1 en direct. Sous PPSSPP 1.20.4 sur Linux en mode interpréteur, le test synthétique affiche les deux motifs texturés après avoir changé de tampon. Avec l'ISO privée, le moteur GE présente 30 images et le fond du menu. Le rasteriseur logiciel PSP affiche aussi les premiers éléments du menu de langue. Le rendu présente encore des différences de filtrage. La carte, les performances et la jouabilité sur iPhone restent à vérifier.
 - **GitHub Actions.** Le workflow compile l'exemple PS2RC, teste le traitement IOP et graphique sur données synthétiques et vérifie les pixels des rendus GE et logiciel dans PPSSPP avec `-i`. [Workflow public](https://github.com/kaoxsk/Xena-PSP-game/actions/workflows/recon.yml)
 
+Un essai PSP en mode interpréteur a franchi la sélection de langue et atteint le chargement de la première carte avec le traitement graphique désactivé. L’accélération de deux attentes du jeu avance le temps virtuel jusqu’au prochain événement du noyau. La première vérifie aussi que le jeu n’a pas installé de callback dans la boucle. Le scénario avec dessin est resté plus lent. L'entrée en partie et le rendu de la carte sur PSP demandent encore des vérifications.
+
 ## Reconstruire depuis un dossier vide
 
 Ces commandes sont destinées à une session Codex Cloud ou à un autre environnement Linux de compilation. Le propriétaire fournit son ISO et le dossier de profil expérimental dans cet environnement privé. La branche de travail est `xena/recon`. PS2RC doit être un clone Git contenant la révision testée `8cd56bb6feee32f963d6e430ff0eda85565d1005`. Il faut Python 3.11 ou plus, Git, tar, make, GCC et les en-têtes zlib pour Linux.
 
-Le profil attendu contient `hooks.def` pour les appels interceptés, `callbacks.txt` pour les adresses des appels indirects, `mmio.txt` pour les accès matériels et `hle_xena_cd.c` pour les échanges CD/DVD, SIF et IOP. Dans un nouvel espace Codex, il faut fournir ce dossier privé en plus de l'ISO. Avec GitHub seul, l'analyse initiale reste utilisable via `tools/recon.py` et la CI publique reste reproductible.
+Le profil attendu contient `hooks.def` pour les appels interceptés, `callbacks.txt` pour les adresses des appels indirects, `mmio.txt` pour les accès matériels et `hle_xena_cd.c` pour les échanges CD/DVD, SIF et IOP. Dans un nouvel espace Codex, il faut fournir ce dossier privé en plus de l'ISO. Le fichier optionnel `wait-loops.toml` contient une table `[[wait]]` par boucle validée. Chaque table donne son `address` dans le code PS2. Si elle fournit un `callback_gp_offset`, l’accélération s’applique uniquement lorsque le pointeur du callback vaut zéro. Avec GitHub seul, l'analyse initiale reste utilisable via `tools/recon.py` et la CI publique reste reproductible.
 
 ```sh
 python3 -m pip install pyelftools==0.32

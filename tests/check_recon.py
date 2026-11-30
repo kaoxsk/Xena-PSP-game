@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -13,6 +14,7 @@ from ps2rc.pack import Pack
 
 from tools.recon import DVP_OVERLAY_TYPE, check_host_boot, executable_section_kind, host_test, instruction_summary, prepare
 from tools.gs_trace import FRAME_END, Stats, records, replay
+from tools.run_experiment import configure_wait_loops
 
 
 EXAMPLE_ELF = Path(os.environ["EXAMPLE_ELF"])
@@ -50,6 +52,30 @@ def write_image(path, elf, version="1.02"):
 
 
 class ReconTest(unittest.TestCase):
+    def test_wait_loops_are_local_and_validated(self):
+        text = "[memory]\ncode = [0x100000, 0x108000]\n[runtime]\n"
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            spec = work / "wait-loops.toml"
+            guard = work / "hle_wait_guard.c"
+            self.assertEqual(configure_wait_loops(work, work, text), text)
+            self.assertFalse(guard.exists())
+            spec.write_text(
+                "[[wait]]\naddress = 0x100020\ncallback_gp_offset = -16\n"
+                "[[wait]]\naddress = 0x100008\n"
+            )
+            edited = tomllib.loads(configure_wait_loops(work, work, text))
+            self.assertEqual(edited["runtime"]["wait_loops"], [0x100008, 0x100020])
+            self.assertIn("rt_lw(c, slot) == 0", guard.read_text())
+            self.assertNotIn("case 0x00100008", guard.read_text())
+
+            spec.write_text("[[wait]]\naddress = 0x100002\n")
+            with self.assertRaisesRegex(ValueError, "adresse"):
+                configure_wait_loops(work, work, text)
+            spec.write_text("[[wait]]\naddress = 0x100008\ncallback_gp_offset = 1\n")
+            with self.assertRaisesRegex(ValueError, "aligné"):
+                configure_wait_loops(work, work, text)
+
     def test_host_time_limit_is_not_a_boot_milestone(self):
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)

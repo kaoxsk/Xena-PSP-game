@@ -1,0 +1,25 @@
+--- a/hle/core/hle_sched.c
++++ b/hle/core/hle_sched.c
+@@ -650,6 +650,7 @@
+ int hle_opt_idle_skip = 1;
+ uint64_t hle_stat_idle_skips, hle_stat_idle_skipped_cycles;
+ static uint32_t last_slow_where;
++int hle_pack_can_fast_forward_wait(R5900Ctx *c, uint32_t address) __attribute__((weak));
+ static int is_wait_loop(uint32_t a) { return HLE_PACK_IS_WAIT_LOOP(a); }   /* the pack's [runtime] wait_loops */
+
+ void hle_backedge_slow(R5900Ctx *c)
+@@ -659,11 +660,12 @@
+     hle_backedge_count = 0;
+     hle_stat_backedges += done;
+     if (!c || hle_in_intr) { hle_time_charge(8ull * done); return; }
++    /* An interrupt delivered at the safe point can execute another back-edge. */
++    uint32_t w = hle_where;
+     hle_safe_point(c, 8ull * done);
+-    uint32_t w = hle_where;
+     int skip = hle_opt_idle_skip && w == last_slow_where && is_wait_loop(w);
+     last_slow_where = w;
+-    if (!skip) return;
++    if (!skip || (hle_pack_can_fast_forward_wait && !hle_pack_can_fast_forward_wait(c, w))) return;
+     uint64_t t = next_event_time();
+     if (t > hle_vtime) {
+         { PZ_SCOPE(pace); hle_bootpace_pace(t); if (hle_pack_pace) hle_pack_pace(t); hle_plat_pace(t); }   /* never ahead of real time (PAL frame pacing) */

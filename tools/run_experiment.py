@@ -14,7 +14,7 @@ import tomllib
 PROJECT = Path(__file__).resolve().parents[1]
 UPSTREAM_REV = "8cd56bb6feee32f963d6e430ff0eda85565d1005"
 PATCHES = ("ps2rc-irx-bss.patch", "ps2rc-ee-timers.patch", "ps2rc-gs-capture.patch",
-           "ps2rc-gs-live.patch", "ps2rc-gs-device.patch")
+           "ps2rc-gs-live.patch", "ps2rc-gs-device.patch", "ps2rc-idle-wait.patch")
 PROFILE_FILES = ("hooks.def", "mmio.txt", "callbacks.txt", "hle_xena_cd.c")
 BOOT_PAD = (
     "0.3-0.8:4000,1-1.5:0008,2-2.5:4000,3-3.5:0008,5-5.5:4000,"
@@ -45,6 +45,56 @@ def run_logged(work, name, command, source, env, seconds):
                 raise ValueError(f"{name} a dépassé le délai de {seconds} secondes. Voir {log}.") from None
     if status:
         raise ValueError(f"{name} a échoué (code {status}). Voir {log}.")
+
+
+def configure_wait_loops(profile_dir, sources, pack):
+    """Keep the loop addresses and callback slots in the local build."""
+    path = profile_dir / "wait-loops.toml"
+    if not path.is_file():
+        return pack
+
+    settings = tomllib.loads(path.read_text())
+    loops = settings.get("wait")
+    if set(settings) != {"wait"} or not isinstance(loops, list) or not loops:
+        raise ValueError("wait-loops.toml doit contenir au moins une table [[wait]].")
+    code_start, code_end = tomllib.loads(pack)["memory"]["code"]
+    addresses = set()
+    guard = []
+    for loop in loops:
+        if not isinstance(loop, dict) or loop.keys() - {"address", "callback_gp_offset"}:
+            raise ValueError("Table [[wait]] invalide dans le profil privé.")
+        address = loop.get("address")
+        if (type(address) is not int or address % 4 or not code_start <= address < code_end
+                or address in addresses):
+            raise ValueError("Chaque adresse d’attente doit être distincte et située dans le code.")
+        addresses.add(address)
+        offset = loop.get("callback_gp_offset")
+        if offset is None:
+            continue
+        if type(offset) is not int or offset % 4 or not -32768 <= offset < 32768:
+            raise ValueError("Le décalage du callback doit être un entier signé sur 16 bits aligné sur quatre.")
+        guard.extend((
+            f"    case {address:#010x}u: {{",
+            f"        uint32_t slot = (uint32_t)c->r[28].d[0] + (uint32_t)({offset});",
+            "        return !(slot & 3) && slot <= c->ram_mask - 3 && rt_lw(c, slot) == 0;",
+            "    }",
+        ))
+
+    if guard:
+        (sources / "hle_wait_guard.c").write_text("\n".join((
+            '#include "hle.h"',
+            "",
+            "int hle_pack_can_fast_forward_wait(R5900Ctx *c, uint32_t address)",
+            "{",
+            "    switch (address) {",
+            *guard,
+            "    default: return 1;",
+            "    }",
+            "}",
+            "",
+        )))
+    table = ", ".join(f"{address:#010x}" for address in sorted(addresses))
+    return pack.replace("[runtime]\n", f"[runtime]\nwait_loops = [{table}]\n", 1)
 
 
 def prepare_pack(iso, work, source, env, experiment):
@@ -90,6 +140,7 @@ def prepare_pack(iso, work, source, env, experiment):
     text = text.replace('unit = "main"', 'unit = "main"\nfunctions = "{work}/functions.pkl"')
     text = text.replace('hooks = "hooks.def"', 'hooks = "hooks.def"\nsources = ["src"]\ntrapset = "mmio.txt"')
     text = text.replace("[stage]\n", '[stage]\ninclude = ["*"]\n')
+    text = configure_wait_loops(experiment, source_dir, text)
     profile.write_text(text)
 
     settings = tomllib.loads(text)

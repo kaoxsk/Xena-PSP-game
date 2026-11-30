@@ -175,9 +175,10 @@ class Vif1Decoder:
         del self.data[:pos]
 
 
-def replay(stream, sink, through_frame=None):
-    gif = {path: GifDecoder(sink, path) for path in (2, 3)}
-    vif = Vif1Decoder(gif[2], sink)
+def replay(stream, sink, through_frame=None, *, vif1=None):
+    path3 = GifDecoder(sink, 3)
+    if vif1 is None:
+        vif1 = Vif1Decoder(GifDecoder(sink, 2), sink)
     frame = None
     for next_frame, channel, data in records(stream):
         if frame is not None and next_frame != frame:
@@ -192,9 +193,9 @@ def replay(stream, sink, through_frame=None):
             off, size, value = struct.unpack("<IIQ", data)
             sink.privileged(frame, off, size, value)
         elif channel == VIF1:
-            vif.feed(frame, data)
+            vif1.feed(frame, data)
         elif channel == GIF_PATH3:
-            gif[3].feed(frame, data)
+            path3.feed(frame, data)
         else:
             raise ValueError(f"Unknown GS capture channel {channel} at frame {frame}")
     if frame is not None:

@@ -15,6 +15,7 @@ from PIL import Image
 
 from gs_preview import Preview
 from gs_trace import replay
+from vu_native import NativeVif1, compile_library
 from vu_replay import VectorReplay
 
 PAD_MASK = {
@@ -137,10 +138,12 @@ class Window:
             self.root.destroy()
 
 
-def launch(command, env, directory, window, snapshots):
+def launch(command, env, directory, window, snapshots, native_library):
     finished = threading.Event()
     errors = []
     rendered = LivePreview(directory, snapshots, window.submit if window else None)
+    sink = rendered if native_library else VectorReplay(rendered)
+    vif = NativeVif1(rendered, native_library) if native_library else None
     with ExitStack() as stack:
         trace_in, trace_out = os.pipe()
         reader = stack.enter_context(os.fdopen(trace_in, "rb"))
@@ -160,8 +163,8 @@ def launch(command, env, directory, window, snapshots):
         def consume():
             try:
                 with reader:
-                    replay(reader, VectorReplay(rendered))
-            except (OSError, ValueError) as error:
+                    replay(reader, sink, vif1=vif)
+            except Exception as error:
                 errors.append(error)
             finally:
                 finished.set()
@@ -200,6 +203,7 @@ def main():
     parser.add_argument("--seconds", type=int, default=600)
     parser.add_argument("--pad", default="")
     parser.add_argument("--snapshots", type=int, nargs="+", default=[])
+    parser.add_argument("--python-graphics", action="store_true", help="Utiliser le traitement VIF1 et VU1 Python")
     args = parser.parse_args()
     try:
         work = args.work.resolve(strict=True)
@@ -223,13 +227,14 @@ def main():
             command += ["--max-frames", str(args.frames)]
         if args.pad:
             command += ["--pad", args.pad]
+        native_library = None if args.python_graphics else compile_library(run / "vu1.so")
         window = None if args.headless else Window()
-        rendered = launch(command, os.environ, run, window, args.snapshots)
+        rendered = launch(command, os.environ, run, window, args.snapshots, native_library)
         print(f"{rendered.stats['frames drawn']} images rendues, {rendered.rate():.1f} images/s")
         if window:
             print(f"{window.presented} images présentées dans la fenêtre")
         print(f"{rendered.stats['frames saved']} instantanés privés")
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, f"{error}\n")
 
 

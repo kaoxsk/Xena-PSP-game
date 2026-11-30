@@ -16,7 +16,7 @@ Le projet vise le disque européen SLES-54541 PAL 1.02 pour PPSSPP sur iOS en mo
 - Un essai privé borné à 60 secondes virtuelles a compté 2 078 appels à la routine de mise à jour de la scène et confirmé que le jeu lisait des pressions simulées pendant cette phase.
 - Le prototype privé rejoue les transferts VIF1 et exécute un sous-ensemble du microcode VU1 pour obtenir les sommets envoyés au GS. Le rendu logiciel hors ligne affiche le choix de langue, l'invite de création d'une sauvegarde et des éléments de l'interface après chargement de la carte, avec des textures directes et à palette. Le rendu en temps réel, l'audio et le fonctionnement sur PSP restent à valider.
 - Un appui simulé sur Droite puis Croix a sélectionné le français, confirmé par le texte de l'invite suivante. Xena a créé ses fichiers initiaux sur une carte mémoire Linux de test. Un second démarrage a retrouvé ces fichiers et relu les métadonnées. La sauvegarde et le rechargement de la progression en cours de partie restent à valider.
-- Le runtime Linux peut transmettre les commandes graphiques au visualiseur à la fin de chaque image. Une fenêtre a affiché le choix de langue et l'invite de sauvegarde pendant le test. Le chemin Python de diagnostic reste trop lent pour jouer et le rendu natif PSP reste à intégrer.
+- Le runtime Linux transmet les commandes graphiques au visualiseur à la fin de chaque image. Le traitement VIF1 et VU1 en C produit les mêmes paquets GIF que le modèle Python sur la capture testée. La fenêtre affiche le menu de langue et l'invite de sauvegarde à environ 3 images par seconde. La rastérisation reste en Python et le dessin PSP reste à intégrer.
 
 ## Analyse privée sur Codex Cloud
 

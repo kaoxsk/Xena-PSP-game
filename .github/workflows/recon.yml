@@ -50,12 +50,14 @@ jobs:
           export EXAMPLE_ELF="$PS2RC_ROOT/build/example/disc/EXAMPLE.ELF"
           python3 tests/check_recon.py -v
           python3 tests/check_gs_trace.py -v
-      - name: Exercise two synthetic IOP runtimes on Linux
+      - name: Exercise the VIF1, VU1 and IOP runtimes on Linux
         shell: bash
         run: |
           module=upstream/games/example/iop_smoke
           mkdir -p "$module"
           cp runtime/hle_iop_host.c runtime/hle_iop_host.h tests/ps2rc_iop_smoke.c "$module/"
+          cp runtime/vu1.c runtime/vu1.h tests/ps2rc_vu1_smoke.c "$module/"
+          cp runtime/vif1.c runtime/vif1.h "$module/"
           cp upstream/ps2rc/iop/rt/{iop_rt.c,iop_rt.h,iop_rt_int.h,iop_rt_libs.c} "$module/"
           sed -i '/^\[build\]/a sources = ["iop_smoke"]' upstream/games/example/pack.toml
           cd upstream
@@ -64,6 +66,7 @@ jobs:
           bash mk/run_host.sh --pack example 15 0 iop-smoke > build/iop-smoke.log
           cat build/iop-smoke.log
           grep '^exit code 0,' build/iop-smoke.log
+          grep '^MILESTONE VIF1/VU1 synthetic program passed' build/iop-smoke.log
           grep '^MILESTONE IOP coroutine smoke passed' build/iop-smoke.log
       - name: Package the PS2RC public example for PPSSPP
         run: |

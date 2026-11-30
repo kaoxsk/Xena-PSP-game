@@ -2,6 +2,8 @@
 #include "hle.h"
 #include "hle_iop_host.h"
 
+int ps2rc_vu1_smoke(void);
+
 enum {
     START = 0x1000,
     WORKER = 0x1004,
@@ -68,6 +70,9 @@ static void resume(IopRt *runtime, uint32_t token)
 
 void hle_pack_boot_init(void)
 {
+    if (!ps2rc_vu1_smoke())
+        hle_die(NULL, "VIF1/VU1 smoke: stream, arithmetic, delay slots or XGKICK failed");
+    hle_milestone("VIF1/VU1 synthetic program passed");
     static HleIopHost hosts[2];
     static const uint32_t tokens[2] = {0x1268, 0x2468};
     IopModule modules[2];

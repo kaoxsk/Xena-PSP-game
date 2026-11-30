@@ -62,7 +62,7 @@ jobs:
           cp runtime/vu1.c runtime/vu1.h tests/ps2rc_vu1_smoke.c "$module/"
           cp runtime/vif1.c runtime/vif1.h "$module/"
           mkdir -p "$module/psp"
-          cp runtime/{gif,gs_texture}.{c,h} runtime/psp/gs_psp.c tests/ps2rc_gs_smoke.c "$module/psp/"
+          cp runtime/{gif,gs_raster,gs_texture}.{c,h} runtime/psp/gs_psp.c tests/ps2rc_gs_smoke.c "$module/psp/"
           cp upstream/ps2rc/iop/rt/{iop_rt.c,iop_rt.h,iop_rt_int.h,iop_rt_libs.c} "$module/"
           sed -i '/^\[build\]/a sources = ["iop_smoke"]' upstream/games/example/pack.toml
           cd upstream
@@ -111,15 +111,17 @@ jobs:
           chmod +x ppsspp.AppImage
           ./ppsspp.AppImage --appimage-extract >/dev/null
           sed -i 's/^SDL_AUDIODRIVER=.*/SDL_AUDIODRIVER=dummy/' squashfs-root/.env
-          status=0
-          timeout -k 2 25 xvfb-run -a ./squashfs-root/AppRun -i "$PWD/example/EBOOT.PBP" > ppsspp.log 2>&1 || status=$?
-          if [[ $status != 0 && $status != 124 ]]; then
-            cat ppsspp.log
-            exit "$status"
-          fi
-          if [[ ! -s example/session.log ]]; then
-            cat ppsspp.log
-            exit 1
-          fi
-          grep '^MILESTONE PSP GE first graphics frame' example/session.log
-          python3 tests/check_ppsspp_frame.py example/shot_1_results.bmp
+          cp -a example example-software
+          printf '\ngs_software=1\n' >> example-software/ps2rc.cfg
+          check_frame() {
+            local game="$1" renderer="$2" status=0
+            timeout -k 2 25 xvfb-run -a ./squashfs-root/AppRun -i "$PWD/$game/EBOOT.PBP" > "$game/ppsspp.log" 2>&1 || status=$?
+            if [[ $status != 0 && $status != 124 && $status != 137 ]] || [[ ! -s "$game/session.log" ]]; then
+              cat "$game/ppsspp.log"
+              return 1
+            fi
+            grep "^MILESTONE PSP $renderer first graphics frame" "$game/session.log"
+            python3 tests/check_ppsspp_frame.py "$game/shot_1_results.bmp"
+          }
+          check_frame example GE
+          check_frame example-software software

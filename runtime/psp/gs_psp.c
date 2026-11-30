@@ -1,10 +1,13 @@
 /* Experimental PSP GE back-end for the portable GIF and VIF1 decoders. */
 #include "gif.h"
+#include "gs_raster.h"
 #include "gs_texture.h"
 #include "hle.h"
+#include "hle_cfg.h"
 #include "vif1.h"
 
 #include <pspdisplay.h>
+#include <pspge.h>
 #include <pspgu.h>
 #include <pspkernel.h>
 
@@ -19,20 +22,9 @@ enum {
 };
 
 typedef struct {
-    float u, v;
-    uint32_t color;
-    float x, y, z;
-} GuVertex;
-
-typedef struct {
     float u, v, q, x, y, z;
     uint32_t color;
 } GsVertex;
-
-typedef struct {
-    uint64_t tex0, texa, tex1, clamp, test, scissor, frame, zbuf, alpha;
-    unsigned prim;
-} DrawState;
 
 static struct {
     Vu1 *vu;
@@ -45,19 +37,21 @@ static struct {
     uint64_t regs[128];
     GsVertex queue[3], fan_first;
     unsigned queued;
-    DrawState batch;
-    GuVertex vertices[BATCH_SIZE];
+    GsDrawState batch;
+    GsDrawVertex vertices[BATCH_SIZE];
     unsigned count, list_vertices, list_batches;
     unsigned tw, th, pitch;
     uint64_t cached_tex0, cached_texa;
     unsigned frames, submitted, uploads, missing_textures, ignored_primitives;
     int started, failed, gu_ready, frame_dirty, texture_valid, list_open;
+    int software;
+    uintptr_t software_vram;
     enum Vif1Status last_vif_error;
 } gs;
 
 /* Keep vertex data outside the command list so the GE can consume multiple draws
  * from one list while the decoder fills the next part of the vertex buffer. */
-static GuVertex ge_vertices[LIST_VERTICES] __attribute__((aligned(64)));
+static GsDrawVertex ge_vertices[LIST_VERTICES] __attribute__((aligned(64)));
 static uint32_t display_list[16384] __attribute__((aligned(64)));
 
 static int start_receiver(void)
@@ -65,6 +59,10 @@ static int start_receiver(void)
     if (gs.started)
         return !gs.failed;
     gs.started = 1;
+    const char *software = hle_cfg_get("gs_software");
+    gs.software = software && strcmp(software, "1") == 0;
+    if (gs.software)
+        gs.software_vram = (uintptr_t)sceGeEdramGetAddr();
     gs.memory = sceKernelAllocPartitionMemory(2, "GS textures", PSP_SMEM_High,
                                               GS_MEMORY_SIZE + TEXTURE_PIXELS * 4 + 64, NULL);
     if (gs.memory >= 0) {
@@ -120,11 +118,37 @@ static void finish_list(void)
     gs.list_open = 0;
 }
 
+static void *software_buffer(unsigned surface)
+{
+    return (void *)((gs.software_vram + surface * COLOR_BYTES) | 0x40000000u);
+}
+
+static void draw_software(void)
+{
+    if (!gs.frames && !gs.frame_dirty)
+        sceDisplaySetMode(0, WIDTH, HEIGHT);
+    GsRasterTarget target = {software_buffer(gs.frames & 1), software_buffer(2),
+                             WIDTH, HEIGHT, STRIDE, GS_SIDE};
+    if (!gs.frame_dirty) {
+        memset(target.pixels, 0, COLOR_BYTES);
+        memset(target.depth, 0, COLOR_BYTES / 2);
+        gs.frame_dirty = 1;
+    }
+    GsRasterTexture texture = {gs.texture, gs.tw, gs.th, gs.pitch};
+    gs_raster(target, texture, &gs.batch, gs.vertices, gs.count);
+}
+
 static void draw_batch(void)
 {
     if (!gs.count)
         return;
-    DrawState *state = &gs.batch;
+    if (gs.software) {
+        draw_software();
+        gs.submitted += gs.count / 3;
+        gs.count = 0;
+        return;
+    }
+    GsDrawState *state = &gs.batch;
     if (!gs.gu_ready)
         start_gu();
     if (gs.list_vertices + gs.count > LIST_VERTICES || gs.list_batches == LIST_BATCHES)
@@ -194,8 +218,8 @@ static void draw_batch(void)
     sceGuDepthMask((state->zbuf >> 32) & 1);
     sceGuPixelMask((uint32_t)(state->frame >> 32));
 
-    size_t bytes = gs.count * sizeof(GuVertex);
-    GuVertex *vertices = ge_vertices + gs.list_vertices;
+    size_t bytes = gs.count * sizeof(GsDrawVertex);
+    GsDrawVertex *vertices = ge_vertices + gs.list_vertices;
     memcpy(vertices, gs.vertices, bytes);
     sceKernelDcacheWritebackRange(vertices, bytes);
     sceGuDrawArray(GU_TRIANGLES, GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D,
@@ -206,7 +230,7 @@ static void draw_batch(void)
     gs.count = 0;
 }
 
-static int same_state(const DrawState *a, const DrawState *b)
+static int same_state(const GsDrawState *a, const GsDrawState *b)
 {
     return a->prim == b->prim && a->tex0 == b->tex0 && a->tex1 == b->tex1 && a->texa == b->texa &&
            a->clamp == b->clamp && a->test == b->test && a->scissor == b->scissor &&
@@ -226,7 +250,7 @@ static uint32_t vertex_color(uint32_t rgba, int modulate)
 static void queue_primitive(const GsVertex *v, unsigned count, unsigned prim, unsigned ctx)
 {
     int textured = (prim & 0x10) != 0;
-    DrawState state = {
+    GsDrawState state = {
         .tex0 = gs.regs[6 + ctx], .texa = gs.regs[0x3b], .tex1 = gs.regs[0x14 + ctx],
         .clamp = gs.regs[8 + ctx], .test = gs.regs[0x47 + ctx], .scissor = gs.regs[0x40 + ctx],
         .frame = gs.regs[0x4c + ctx], .zbuf = gs.regs[0x4e + ctx], .alpha = gs.regs[0x42 + ctx],
@@ -256,7 +280,7 @@ static void queue_primitive(const GsVertex *v, unsigned count, unsigned prim, un
     gs.batch = state;
     int modulate = textured && ((state.tex0 >> 35) & 3) != 1;
     for (unsigned i = 0; i < count; i++) {
-        GuVertex *out = &gs.vertices[gs.count++];
+        GsDrawVertex *out = &gs.vertices[gs.count++];
         float reciprocal = isfinite(v[i].q) && v[i].q != 0 ? 1.f / v[i].q : 1.f;
         out->u = prim & 0x100 ? v[i].u : v[i].u * reciprocal * gs.tw;
         out->v = prim & 0x100 ? v[i].v : v[i].v * reciprocal * gs.th;
@@ -378,10 +402,17 @@ static void present(void)
     finish_list();
     if (!gs.frame_dirty)
         return;
-    sceGuSwapBuffers();
-    if (!gs.frames) {
-        sceGuDisplay(GU_TRUE);
-        hle_milestone("PSP GE first graphics frame");
+    if (gs.software) {
+        sceDisplaySetFrameBuf((void *)(gs.software_vram + (gs.frames & 1) * COLOR_BYTES),
+                              STRIDE, PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
+        if (!gs.frames)
+            hle_milestone("PSP software first graphics frame");
+    } else {
+        sceGuSwapBuffers();
+        if (!gs.frames) {
+            sceGuDisplay(GU_TRUE);
+            hle_milestone("PSP GE first graphics frame");
+        }
     }
     gs.frames++;
     gs.frame_dirty = 0;

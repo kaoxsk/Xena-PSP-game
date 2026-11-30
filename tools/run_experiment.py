@@ -66,7 +66,7 @@ def prepare_pack(iso, work, source, env, experiment):
         shutil.copyfile(PROJECT / "runtime" / name, source_dir / name)
     psp = source_dir / "psp"
     psp.mkdir()
-    for name in ("gif", "gs_texture", "vif1", "vu1"):
+    for name in ("gif", "gs_raster", "gs_texture", "vif1", "vu1"):
         for suffix in ("c", "h"):
             filename = f"{name}.{suffix}"
             shutil.copyfile(PROJECT / "runtime" / filename, psp / filename)
@@ -115,6 +115,7 @@ def main():
     parser.add_argument("--jobs", type=int, choices=range(1, 7), default=2)
     parser.add_argument("--frames", type=int)
     parser.add_argument("--pad", help="Séquence de boutons en temps virtuel")
+    parser.add_argument("--psp-software", action="store_true", help="Afficher le diagnostic PSP via le rasteriseur logiciel")
     parser.add_argument("--capture", action="store_true", help="Capturer les commandes graphiques sous Linux")
     args = parser.parse_args()
     try:
@@ -131,6 +132,8 @@ def main():
             raise ValueError("Choisir un dossier de travail hors d'un dépôt Git.")
         if (args.capture and args.target != "host") or (args.frames is not None and args.frames < 1):
             raise ValueError("La capture est réservée à Linux et la limite d'images doit être positive.")
+        if args.psp_software and args.target != "psp":
+            raise ValueError("Le rendu logiciel PSP requiert la cible psp.")
         os.umask(0o077)
         work.mkdir(mode=0o700)
         (work / "logs").mkdir()
@@ -152,6 +155,8 @@ def main():
                      "--out", work / "psp-probe", "--cfg", f"max_frames={args.frames or 120}",
                      "--cfg", "max_seconds=95", "--cfg", "log_sync=0",
                      "--cfg", "pace=0", "--cfg", "screen=0", "--cfg", "results=1"]
+            if args.psp_software:
+                stage.extend(("--cfg", "gs_software=1"))
             if args.pad is not None:
                 stage.extend(("--cfg", f"pad_script={args.pad}"))
             run_logged(work, "stage", stage, source, env, 180)

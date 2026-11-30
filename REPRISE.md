@@ -8,8 +8,8 @@ Le projet vise SLES-54541 PAL 1.02 et PPSSPP sur iPhone sans JIT. Cette branche 
 - **Graphismes.** Le rejeu des commandes VIF1 et GIF, avec un interpréteur VU1 expérimental, rend lisibles le choix de langue et l'invite de sauvegarde. Le flux Linux transmet les commandes à une fenêtre pendant l'exécution. L'essai avec événements clavier a présenté 44 images et confirmé le passage au français puis l'ouverture de l'invite de sauvegarde, à environ 2 images par seconde. Le décodeur de mémoire graphique couvre les formats PSMCT32, PSMCT16, PSMCT16S, PSMT8 et PSMT4 utilisés dans les essais. La prise en charge des tests d'alpha et des chemins graphiques reste partielle.
 - **Traitement graphique en C.** Sur la capture privée jusqu'à l'image 940, les sorties XGKICK et DIRECT ont les mêmes octets avec le code C et le modèle Python. La fenêtre Linux a présenté 31 images au test de menu à environ 3,1 images par seconde. Un essai long a rendu 289 images à environ 2,1 images par seconde, chargé la carte, puis atteint 19 mises à jour de la scène. Cinq images choisies du parcours sont identiques aux références. Les tests synthétiques de traitement VIF1/VU1 et d'IOP ont aussi passé sous PPSSPP 1.20.4 sur Linux en mode interpréteur.
 - **Commandes et carte mémoire.** Droite puis Croix valide le français. Xena crée ses fichiers initiaux sur une carte de test sous Linux, puis retrouve le répertoire et relit ses métadonnées au second démarrage. La progression en jeu et les actions du chakram restent à vérifier.
-- **PSP.** Le moteur GE reçoit les commandes GIF et VIF1 en direct. Sous PPSSPP 1.20.4 sur Linux en mode interpréteur, le test synthétique affiche les deux motifs texturés attendus. L'essai avec l'ISO privée a présenté 30 images, transféré six blocs de textures et soumis 13 530 triangles avant la limite de test. La capture du dernier écran montre le fond du menu. Le texte, le rendu de la carte et la jouabilité sur iPhone restent à valider.
-- **GitHub Actions.** Le workflow compile l'exemple PS2RC, teste le traitement IOP et graphique sur données synthétiques et vérifie les pixels du scénario PSP dans PPSSPP avec `-i`. [Workflow public](https://github.com/kaoxsk/Xena-PSP-game/actions/workflows/recon.yml)
+- **PSP.** Le moteur GE reçoit les commandes GIF et VIF1 en direct. Sous PPSSPP 1.20.4 sur Linux en mode interpréteur, le test synthétique affiche les deux motifs texturés après avoir changé de tampon. Avec l'ISO privée, le moteur GE présente 30 images et le fond du menu. Le rasteriseur logiciel PSP affiche aussi les premiers éléments du menu de langue. Le rendu présente encore des différences de filtrage. La carte, les performances et la jouabilité sur iPhone restent à vérifier.
+- **GitHub Actions.** Le workflow compile l'exemple PS2RC, teste le traitement IOP et graphique sur données synthétiques et vérifie les pixels des rendus GE et logiciel dans PPSSPP avec `-i`. [Workflow public](https://github.com/kaoxsk/Xena-PSP-game/actions/workflows/recon.yml)
 
 ## Reconstruire depuis un dossier vide
 
@@ -67,7 +67,9 @@ PPSSPPSDL -i /tmp/xena-psp/psp-probe/EBOOT.PBP
 
 Garder le dossier `psp-probe` entier dans l'espace privé. Le journal `session.log` se trouve à côté de l'EBOOT. Les jalons, la fin du journal et la cause de sortie permettent de distinguer un démarrage, une limite de test et un échec. L'artefact du workflow public est celui de l'exemple PS2RC.
 
-Utiliser `--frames 34` pour limiter le diagnostic aux premières images du menu. Avec `results=1`, PS2RC enregistre une capture `shot_*_results.bmp` lors de la sortie du test. Un scénario de commandes PSP peut être fourni avec `--pad '0.18-0.24:0020,0.32-0.48:4000'`. La configuration du paquet contient alors une pression sur Droite, puis sur Croix, en temps virtuel.
+Ajouter `--psp-software --frames 12` pour refaire l'essai des premières images du menu avec le rasteriseur logiciel PSP. Avec `results=1`, PS2RC enregistre une capture `shot_*_results.bmp` lors de la sortie du test. Un scénario de commandes PSP peut être fourni avec `--pad '0.18-0.24:0020,0.32-0.48:4000'`. La configuration du paquet contient alors une pression sur Droite, puis sur Croix, en temps virtuel.
+
+Pour isoler le défaut graphique GE, une capture privée des commandes à la sortie du jeu sous PPSSPP a été rejouée sous Linux. Les deux décodeurs ont produit les mêmes 9 075 écritures de registres GIF et les mêmes données de texture. Les six transferts ont donné les mêmes octets en mémoire GS. Le rejeu sous Linux et le rasteriseur logiciel sur PSP retrouvent des éléments du menu sur ces premières images.
 
 ## Points d'entrée dans le code
 
@@ -82,10 +84,11 @@ Utiliser `--frames 34` pour limiter le diagnostic aux premières images du menu.
 | `runtime/vif1.c`, `runtime/vu1.c` | Traitement portable des commandes VIF1 et du microcode VU1 jusqu'à la sortie GIF |
 | `runtime/gif.c`, `runtime/gs_texture.c` | Décodage GIF, transferts vers les 4 Mio de mémoire GS et décodage de textures |
 | `runtime/psp/gs_psp.c` | Soumission des triangles et sprites, mise en cache des textures et présentation sur PSP |
+| `runtime/gs_raster.c` | Rastérisation logicielle des mêmes triangles pour le diagnostic PSP |
 
 ## Suite technique
 
-1. Comparer le texte du menu et les autres éléments texturés à la référence Linux. Vérifier la sélection de la surface d'affichage, la profondeur, l'alpha et les transferts de textures avec des scénarios synthétiques isolés.
+1. Corriger le rendu du texte du menu dans le moteur GE et comparer la profondeur, le mélange alpha et les coordonnées de texture à la référence logicielle.
 2. Vérifier l'affichage et l'entrée en partie dans PPSSPP. Mesurer la mémoire, le temps par image et l'avancement du noyau avec l'interpréteur. Le rejeu logiciel sert de référence Linux.
 3. Raccorder la sortie SPU2 à l'audio PSP et valider le mixage. Tester les déplacements, les combats et le chakram, notamment les combinaisons SELECT + Triangle pour L3 et SELECT + Cercle pour R3 déjà proposées par PS2RC.
 4. Vérifier l'entrée en partie, une sauvegarde de progression et son rechargement, puis faire un essai dans PPSSPP sur iPhone. Construire les paquets de Xena en privé à partir de l'ISO du propriétaire.

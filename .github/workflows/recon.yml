@@ -100,14 +100,25 @@ jobs:
           path: example
       - name: Verify the PSP framebuffer in the PPSSPP interpreter
         env:
-          SDL_VIDEODRIVER: offscreen
+          SDL_VIDEODRIVER: x11
           SDL_AUDIODRIVER: dummy
           LIBGL_ALWAYS_SOFTWARE: '1'
         run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libgl1-mesa-dri xauth xvfb
           curl -fsSL --retry 3 https://github.com/hrydgard/ppsspp/releases/download/v1.20.4/PPSSPP-v1.20.4-anylinux-x86_64.AppImage -o ppsspp.AppImage
           echo '661c098e6b7f7610171a57b7c533ce8bba6f2312b71e76d61e850461973eba21  ppsspp.AppImage' | sha256sum --check
           chmod +x ppsspp.AppImage
           ./ppsspp.AppImage --appimage-extract >/dev/null
-          timeout -k 2 25 ./squashfs-root/AppRun -i "$PWD/example/EBOOT.PBP" > ppsspp.log 2>&1 || [ "$?" -eq 124 ]
+          status=0
+          timeout -k 2 25 xvfb-run -a ./squashfs-root/AppRun -i "$PWD/example/EBOOT.PBP" > ppsspp.log 2>&1 || status=$?
+          if [[ $status != 0 && $status != 124 ]]; then
+            cat ppsspp.log
+            exit "$status"
+          fi
+          if [[ ! -s example/session.log ]]; then
+            cat ppsspp.log
+            exit 1
+          fi
           grep '^MILESTONE PSP GE first graphics frame' example/session.log
           python3 tests/check_ppsspp_frame.py example/shot_1_results.bmp

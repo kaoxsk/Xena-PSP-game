@@ -35,6 +35,8 @@ jobs:
         run: |
           git clone https://github.com/SandstoneDev/PS2RC.git upstream
           git -C upstream checkout --detach "$PS2RC_COMMIT"
+          git -C upstream apply "$PWD/patches/ps2rc-irx-bss.patch"
+          git -C upstream apply "$PWD/patches/ps2rc-ee-timers.patch"
           git -C upstream apply "$PWD/patches/ps2rc-gs-capture.patch"
           cd upstream
           bash games/example/build_elf.sh

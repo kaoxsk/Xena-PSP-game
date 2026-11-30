@@ -1,0 +1,11 @@
+--- a/ps2rc/iop/irx.py
++++ b/ps2rc/iop/irx.py
+@@ -143,6 +143,8 @@
+     if seg is None or seg[1] != 0:
+         raise IrxError("no loadable segment at address 0")
+     of, _va, fsz, msz = seg
++    if bsz == 0 and fsz == tsz + dsz and msz > fsz:
++        bsz = msz - fsz
+     if msz != tsz + dsz + bsz:
+         raise IrxError("segment size 0x%x != text+data+bss 0x%x" % (msz, tsz + dsz + bsz))
+     image = bytearray(msz)

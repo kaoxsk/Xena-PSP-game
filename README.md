@@ -2,6 +2,8 @@
 
 Le projet vise le disque européen SLES-54541 PAL 1.02 pour PPSSPP sur iOS en mode interpréteur. Le prototype Linux atteint la première scène. Un outil expérimental de rejeu hors ligne produit les premières images de l'interface.
 
+[Guide de reprise et de reconstruction privée](REPRISE.md)
+
 ## État des essais
 
 - Le [workflow PSP initial](https://github.com/kaoxsk/Xena-PSP-game/actions/runs/46281918973) a compilé et démarré l'exemple de PS2RC sous Linux, puis a produit son EBOOT.PBP.

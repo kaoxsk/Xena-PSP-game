@@ -1,0 +1,158 @@
+--- a/hle/core/hle_mmio.c
++++ b/hle/core/hle_mmio.c
+@@ -22,7 +22,19 @@
+ static uint32_t *eereg;                              /* 0x10000000-0x1000FFFF register file (32-bit view), 64 KB */
+ static uint8_t *vumem;                               /* 0x11000000-0x1100FFFF, 64 KB */
+ static uint64_t *gspriv;                             /* 0x12000000-0x12001FFF, 8 KB */
+-static uint64_t timer_base[4];
++static struct {
++    uint64_t cycle;
++    uint16_t count;
++} ee_timers[4];
++
++enum {
++    TIMER_GATE = 1u << 2, TIMER_ZERO_RETURN = 1u << 6, TIMER_RUN = 1u << 7,
++    TIMER_COMPARE_IRQ = 1u << 8, TIMER_OVERFLOW_IRQ = 1u << 9,
++    TIMER_COMPARE_FLAG = 1u << 10, TIMER_OVERFLOW_FLAG = 1u << 11,
++};
++static const uint32_t timer_div[4] = {2, 32, 512, 18744};
++
++void hle_timer_schedule_changed(void);
+ static uint64_t dma_kicks[10], dma_qwords[10];
+ /* GIF PATH3 masking as a renderer's DMA queue may use it (VIF command 0x21): it writes VIF MSKPATH3(1) straight
+    into the VIF1 FIFO, waits for GIF_STAT.M3P, kicks GIF DMA (data parks in the GIF FIFO: GIF_STAT.FQC != 0 is
+@@ -64,12 +76,60 @@
+     return -1;
+ }
+ 
+-static uint32_t timer_count(int t)
+-{
+-    uint32_t mode = R(t * 0x800 + 0x10);
+-    static const uint32_t div[4] = {1, 16, 256, 9372};
+-    uint64_t bus = hle_vtime / 2;
+-    return (uint32_t)(((bus - timer_base[t]) / div[mode & 3]) & 0xFFFF);
++/* Free-running EE timers. Overflow and compare events are latched until MODE acknowledges them. */
++static void timer_sync(int t)
++{
++    uint32_t base = t * 0x800, mode = R(base + 0x10);
++    if (!(mode & TIMER_RUN))
++        return;
++    uint32_t divisor = timer_div[mode & 3];
++    uint64_t ticks = (hle_vtime - ee_timers[t].cycle) / divisor;
++    if (!ticks)
++        return;
++    ee_timers[t].cycle += ticks * divisor;
++    uint32_t before = ee_timers[t].count;
++    uint32_t compare = (R(base + 0x20) - before) & 0xffffu;
++    if (!compare)
++        compare = 0x10000;
++    uint32_t flags = 0;
++    if (ticks >= compare)
++        flags |= TIMER_COMPARE_FLAG;
++    if (ticks >= 0x10000 - before)
++        flags |= TIMER_OVERFLOW_FLAG;
++    if (((flags & ~mode) >> 2) & mode & (TIMER_COMPARE_IRQ | TIMER_OVERFLOW_IRQ))
++        hle_intc_raise(9 + t);
++    R(base + 0x10) = mode | flags;
++    ee_timers[t].count = (uint16_t)(before + ticks);
++}
++
++void hle_timer_sync_events(void)
++{
++    for (int t = 0; t < 4; t++)
++        timer_sync(t);
++}
++
++uint64_t hle_timer_next_event(void)
++{
++    uint64_t next = UINT64_MAX;
++    for (int t = 0; t < 4; t++) {
++        uint32_t base = t * 0x800, mode = R(base + 0x10);
++        if (!(mode & TIMER_RUN))
++            continue;
++        uint32_t before = ee_timers[t].count;
++        uint32_t compare = (R(base + 0x20) - before) & 0xffffu;
++        uint32_t ticks = UINT32_MAX;
++        if ((mode & (TIMER_COMPARE_IRQ | TIMER_COMPARE_FLAG)) == TIMER_COMPARE_IRQ)
++            ticks = compare ? compare : 0x10000;
++        if ((mode & (TIMER_OVERFLOW_IRQ | TIMER_OVERFLOW_FLAG)) == TIMER_OVERFLOW_IRQ &&
++            0x10000 - before < ticks)
++            ticks = 0x10000 - before;
++        if (ticks != UINT32_MAX) {
++            uint64_t due = ee_timers[t].cycle + (uint64_t)ticks * timer_div[mode & 3];
++            if (due < next)
++                next = due;
++        }
++    }
++    return next;
+ }
+ 
+ static int timer_of(uint32_t off)
+@@ -276,7 +336,8 @@
+     if (off < 0x2000) {                              /* timers */
+         int t = timer_of(off);
+         uint32_t r = off & 0x7FF;
+-        if (r == 0x00) return timer_count(t);
++        timer_sync(t);
++        if (r == 0x00) return ee_timers[t].count;
+         return R(off);
+     }
+     switch (off) {
+@@ -296,13 +357,23 @@
+ {
+     if (off < 0x2000) {
+         int t = timer_of(off);
+-        if ((off & 0x7FF) == 0x00) {                 /* COUNT write: rebase */
+-            static const uint32_t div[4] = {1, 16, 256, 9372};
+-            uint32_t mode = R((off & ~0x7FFu) + 0x10);
+-            timer_base[t] = hle_vtime / 2 - (uint64_t)(v & 0xFFFF) * div[mode & 3];
+-            return;
+-        }
+-        R(off) = v;
++        uint32_t offset = off & 0x7ff;
++        timer_sync(t);
++        if (offset == 0) {
++            ee_timers[t].count = (uint16_t)v;
++            ee_timers[t].cycle = hle_vtime;
++        } else if (offset == 0x10) {
++            if ((v & TIMER_RUN) && (v & (TIMER_GATE | TIMER_ZERO_RETURN)))
++                hle_die(c, "unsupported gated or zero-return EE timer mode %x", v);
++            uint32_t old = R(off);
++            if ((old ^ v) & (TIMER_RUN | 3))
++                ee_timers[t].cycle = hle_vtime;
++            uint32_t flags = TIMER_COMPARE_FLAG | TIMER_OVERFLOW_FLAG;
++            R(off) = (v & ~flags) | (old & flags & ~v);
++        } else {
++            R(off) = v;
++        }
++        hle_timer_schedule_changed();
+         return;
+     }
+     switch (off) {
+--- a/hle/core/hle_sched.c
++++ b/hle/core/hle_sched.c
+@@ -495,10 +495,15 @@
+ /* build 21: hle_time_charge runs at every syscall / MMIO access / hook (~10 M times per 3,000 main-loop iterations);
+    process_due_events scans all 64 alarms each time. next_due caches the earliest vblank / alarm time; every place that
+    adds or re-arms an alarm resets it to 0 (recompute at the next charge). */
++uint64_t hle_timer_next_event(void);
++void hle_timer_sync_events(void);
++void hle_timer_schedule_changed(void) { next_due = 0; }
++
+ static uint64_t next_event_time(void);
+ static void due_events(void)
+ {
+     process_due_events();
++    hle_timer_sync_events();
+     next_due = next_event_time();
+ }
+ 
+@@ -516,6 +521,8 @@
+ static uint64_t next_event_time(void)
+ {
+     uint64_t t = next_vblank_start < next_vblank_end ? next_vblank_start : next_vblank_end;
++    uint64_t timer = hle_timer_next_event();
++    if (timer < t) t = timer;
+     for (int i = 0; i < MAX_ALARMS; i++)
+         if (alarms[i].used && !alarms[i].pending && alarms[i].when < t) t = alarms[i].when;
+     return t;

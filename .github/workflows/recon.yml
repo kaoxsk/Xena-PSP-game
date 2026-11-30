@@ -113,9 +113,11 @@ jobs:
           ./ppsspp.AppImage --appimage-extract >/dev/null
           sed -i 's/^SDL_AUDIODRIVER=.*/SDL_AUDIODRIVER=dummy/' squashfs-root/.env
           cp -a example example-software
+          cp -a example example-half
           cp -a example example-headless
           printf '\ngs_headless=1\n' >> example-headless/ps2rc.cfg
           printf '\ngs_software=1\n' >> example-software/ps2rc.cfg
+          printf '\ngs_software=2\n' >> example-half/ps2rc.cfg
           run_example() {
             local game="$1" status=0
             timeout -k 2 25 xvfb-run -a ./squashfs-root/AppRun -i "$PWD/$game/EBOOT.PBP" > "$game/ppsspp.log" 2>&1 || status=$?
@@ -132,6 +134,7 @@ jobs:
           }
           check_frame example GE
           check_frame example-software software
+          check_frame example-half software
           run_example example-headless
           grep '^result=main_loop end=limit code=0' example-headless/session.log
           if grep -q '^MILESTONE PSP .* first graphics frame' example-headless/session.log; then

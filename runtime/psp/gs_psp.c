@@ -19,7 +19,9 @@ enum { GS_PRIV, GS_VIF1, GS_FRAME, GS_GIF };
 enum {
     WIDTH = 480, HEIGHT = 272, STRIDE = 512, GS_SIDE = 512,
     COLOR_BYTES = STRIDE * HEIGHT * 4, TEXTURE_PIXELS = 512 * 512, BATCH_SIZE = 384,
-    LIST_VERTICES = 2048, LIST_BATCHES = 64
+    LIST_VERTICES = 2048, LIST_BATCHES = 64,
+    HALF_PITCH = STRIDE / 2, HALF_COLOR = 2 * COLOR_BYTES,
+    HALF_DEPTH = HALF_COLOR + HALF_PITCH * HALF_PITCH * 4
 };
 
 typedef struct {
@@ -46,7 +48,7 @@ static struct {
     unsigned frames, submitted, uploads, missing_textures, ignored_primitives;
     uint32_t render_from;
     int started, failed, gu_ready, frame_dirty, texture_valid, list_open;
-    int software;
+    unsigned software_scale, raster_width, raster_height, raster_pitch;
     uintptr_t software_vram;
     enum Vif1Status last_vif_error;
 } gs;
@@ -64,8 +66,19 @@ static int start_receiver(void)
     const char *render_from = hle_cfg_get("gs_render_from");
     gs.render_from = render_from ? strtoul(render_from, NULL, 10) : 0;
     const char *software = hle_cfg_get("gs_software");
-    gs.software = software && strcmp(software, "1") == 0;
-    if (gs.software)
+    if (software && strcmp(software, "2") == 0)
+        gs.software_scale = 2;
+    else if (software && strcmp(software, "1") == 0)
+        gs.software_scale = 1;
+    gs.raster_width = WIDTH;
+    gs.raster_height = HEIGHT;
+    gs.raster_pitch = STRIDE;
+    if (gs.software_scale == 2) {
+        gs.raster_width /= 2;
+        gs.raster_height /= 2;
+        gs.raster_pitch = HALF_PITCH;
+    }
+    if (gs.software_scale)
         gs.software_vram = (uintptr_t)sceGeEdramGetAddr();
     gs.memory = sceKernelAllocPartitionMemory(2, "GS textures", PSP_SMEM_High,
                                               GS_MEMORY_SIZE + TEXTURE_PIXELS * 4 + 64, NULL);
@@ -89,7 +102,10 @@ static void start_gu(void)
     sceGuStart(GU_DIRECT, display_list);
     sceGuDrawBuffer(GU_PSM_8888, (void *)0, STRIDE);
     sceGuDispBuffer(WIDTH, HEIGHT, (void *)COLOR_BYTES, STRIDE);
-    sceGuDepthBuffer((void *)(2 * COLOR_BYTES), STRIDE);
+    if (gs.software_scale == 2)
+        sceGuDepthBuffer((void *)HALF_DEPTH, HALF_PITCH);
+    else
+        sceGuDepthBuffer((void *)(2 * COLOR_BYTES), STRIDE);
     sceGuOffset(2048 - WIDTH / 2, 2048 - HEIGHT / 2);
     sceGuViewport(2048, 2048, WIDTH, HEIGHT);
     sceGuDepthRange(0, 65535);
@@ -122,20 +138,35 @@ static void finish_list(void)
     gs.list_open = 0;
 }
 
-static void *software_buffer(unsigned surface)
+static void open_list(void)
 {
-    return (void *)((gs.software_vram + surface * COLOR_BYTES) | 0x40000000u);
+    sceGuStart(GU_SEND, display_list);
+    sceGuEnable(GU_SCISSOR_TEST);
+    sceGuDrawBufferList(GU_PSM_8888, (void *)((gs.frames & 1) ? COLOR_BYTES : 0), STRIDE);
+    gs.list_open = 1;
+    gs.list_vertices = gs.list_batches = 0;
+}
+
+static void *software_buffer(unsigned offset)
+{
+    return (void *)((gs.software_vram + offset) | 0x40000000u);
 }
 
 static void draw_software(void)
 {
-    if (!gs.frames && !gs.frame_dirty)
+    if (gs.software_scale == 1 && !gs.frames && !gs.frame_dirty)
         sceDisplaySetMode(0, WIDTH, HEIGHT);
-    GsRasterTarget target = {software_buffer(gs.frames & 1), software_buffer(2),
-                             WIDTH, HEIGHT, STRIDE, GS_SIDE};
+    unsigned color = (gs.frames & 1) * COLOR_BYTES, depth = 2 * COLOR_BYTES;
+    if (gs.software_scale == 2) {
+        color = HALF_COLOR;
+        depth = HALF_DEPTH;
+    }
+    GsRasterTarget target = {software_buffer(color), software_buffer(depth),
+                             gs.raster_width, gs.raster_height, gs.raster_pitch, GS_SIDE};
     if (!gs.frame_dirty) {
-        memset(target.pixels, 0, COLOR_BYTES);
-        memset(target.depth, 0, COLOR_BYTES / 2);
+        size_t count = gs.raster_pitch * gs.raster_height;
+        memset(target.pixels, 0, count * sizeof(*target.pixels));
+        memset(target.depth, 0, count * sizeof(*target.depth));
         gs.frame_dirty = 1;
     }
     GsRasterTexture texture = {gs.texture, gs.tw, gs.th, gs.pitch};
@@ -146,7 +177,7 @@ static void draw_batch(void)
 {
     if (!gs.count)
         return;
-    if (gs.software) {
+    if (gs.software_scale) {
         draw_software();
         gs.submitted += gs.count / 3;
         gs.count = 0;
@@ -157,13 +188,8 @@ static void draw_batch(void)
         start_gu();
     if (gs.list_vertices + gs.count > LIST_VERTICES || gs.list_batches == LIST_BATCHES)
         finish_list();
-    if (!gs.list_open) {
-        sceGuStart(GU_SEND, display_list);
-        sceGuEnable(GU_SCISSOR_TEST);
-        sceGuDrawBufferList(GU_PSM_8888, (void *)((gs.frames & 1) ? COLOR_BYTES : 0), STRIDE);
-        gs.list_open = 1;
-        gs.list_vertices = gs.list_batches = 0;
-    }
+    if (!gs.list_open)
+        open_list();
     if (!gs.frame_dirty) {
         sceGuScissor(0, 0, WIDTH, HEIGHT);
         sceGuDepthMask(GU_FALSE);
@@ -280,7 +306,8 @@ static void queue_primitive(const GsVertex *v, unsigned count, unsigned prim, un
             gs.missing_textures++;
             return;
         }
-        sceKernelDcacheWritebackRange(gs.texture, gs.pitch * gs.th * sizeof(*gs.texture));
+        if (!gs.software_scale)
+            sceKernelDcacheWritebackRange(gs.texture, gs.pitch * gs.th * sizeof(*gs.texture));
         gs.cached_tex0 = texture_key;
         gs.cached_texa = state.texa;
     }
@@ -298,8 +325,8 @@ static void queue_primitive(const GsVertex *v, unsigned count, unsigned prim, un
         out->u = v[i].u * reciprocal * u_scale;
         out->v = v[i].v * reciprocal * v_scale;
         out->color = vertex_color(v[i].color, modulate);
-        out->x = v[i].x * (WIDTH / (float)GS_SIDE);
-        out->y = v[i].y * (HEIGHT / (float)GS_SIDE);
+        out->x = v[i].x * (gs.raster_width / (float)GS_SIDE);
+        out->y = v[i].y * (gs.raster_height / (float)GS_SIDE);
         out->z = v[i].z;
     }
 }
@@ -409,24 +436,54 @@ static int gif_write(void *user, unsigned path, const void *data, size_t size)
     return 1;
 }
 
+/* Scale the software surface with a single opaque GE sprite. */
+static void blit_half_surface(void)
+{
+    static const GsDrawVertex sprite[] = {
+        {.color = UINT32_MAX},
+        {.u = WIDTH / 2, .v = HEIGHT / 2, .color = UINT32_MAX, .x = WIDTH, .y = HEIGHT},
+    };
+    if (!gs.gu_ready)
+        start_gu();
+    open_list();
+    sceGuScissor(0, 0, WIDTH, HEIGHT);
+    sceGuEnable(GU_TEXTURE_2D);
+    sceGuTexMode(GU_PSM_8888, 0, 0, GU_FALSE);
+    sceGuTexImage(0, HALF_PITCH, HALF_PITCH, HALF_PITCH, (void *)(gs.software_vram + HALF_COLOR));
+    sceGuTexFlush();
+    sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGB);
+    sceGuTexWrap(GU_CLAMP, GU_CLAMP);
+    sceGuTexFilter(GU_NEAREST, GU_NEAREST);
+    sceGuDisable(GU_DEPTH_TEST);
+    sceGuDisable(GU_ALPHA_TEST);
+    sceGuDisable(GU_BLEND);
+    sceGuDepthMask(GU_TRUE);
+    sceGuPixelMask(0);
+    memcpy(ge_vertices, sprite, sizeof sprite);
+    sceKernelDcacheWritebackRange(ge_vertices, sizeof sprite);
+    sceGuDrawArray(GU_SPRITES, GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D,
+                   2, NULL, ge_vertices);
+    finish_list();
+}
+
 static void present(void)
 {
     draw_batch();
     finish_list();
     if (!gs.frame_dirty)
         return;
-    if (gs.software) {
+    if (gs.software_scale == 1) {
         sceDisplaySetFrameBuf((void *)(gs.software_vram + (gs.frames & 1) * COLOR_BYTES),
                               STRIDE, PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
-        if (!gs.frames)
-            hle_milestone("PSP software first graphics frame");
     } else {
+        if (gs.software_scale == 2)
+            blit_half_surface();
         sceGuSwapBuffers();
-        if (!gs.frames) {
+        if (!gs.frames)
             sceGuDisplay(GU_TRUE);
-            hle_milestone("PSP GE first graphics frame");
-        }
     }
+    if (!gs.frames)
+        hle_milestone(gs.software_scale ? "PSP software first graphics frame" : "PSP GE first graphics frame");
     gs.frames++;
     gs.frame_dirty = 0;
 }

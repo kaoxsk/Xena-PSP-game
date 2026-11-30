@@ -168,6 +168,7 @@ def main():
     parser.add_argument("--pad", help="Séquence de boutons en temps virtuel")
     graphics = parser.add_mutually_exclusive_group()
     graphics.add_argument("--psp-software", action="store_true", help="Afficher le diagnostic PSP via le rasteriseur logiciel")
+    graphics.add_argument("--psp-software-half", action="store_true", help="Dessiner en 240 × 136 puis agrandir l’image PSP")
     graphics.add_argument("--psp-headless", action="store_true", help="Tester le moteur PSP sans traiter les commandes graphiques")
     parser.add_argument("--psp-render-from", type=int, help="Différer le dessin PSP jusqu’à cette image pour un diagnostic")
     parser.add_argument("--capture", action="store_true", help="Capturer les commandes graphiques sous Linux")
@@ -186,7 +187,8 @@ def main():
             raise ValueError("Choisir un dossier de travail hors d'un dépôt Git.")
         if (args.capture and args.target != "host") or (args.frames is not None and args.frames < 1):
             raise ValueError("La capture est réservée à Linux et la limite d'images doit être positive.")
-        has_psp_options = args.psp_software or args.psp_headless or args.psp_render_from is not None
+        has_psp_options = (args.psp_software or args.psp_software_half or args.psp_headless
+                           or args.psp_render_from is not None)
         if has_psp_options and args.target != "psp":
             raise ValueError("Les options de rendu PSP requièrent la cible psp.")
         if args.psp_render_from is not None and (args.psp_headless or not 0 <= args.psp_render_from < (args.frames or 120)):
@@ -214,6 +216,8 @@ def main():
                      "--cfg", "pace=0", "--cfg", "screen=0", "--cfg", "results=1"]
             if args.psp_software:
                 stage.extend(("--cfg", "gs_software=1"))
+            elif args.psp_software_half:
+                stage.extend(("--cfg", "gs_software=2"))
             elif args.psp_headless:
                 stage.extend(("--cfg", "gs_headless=1"))
             if args.psp_render_from is not None:

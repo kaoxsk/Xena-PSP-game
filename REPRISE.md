@@ -71,6 +71,8 @@ PPSSPPSDL -i /tmp/xena-psp/psp-probe/EBOOT.PBP
 
 Garder le dossier `psp-probe` entier dans l'espace privé. Le journal `session.log` se trouve à côté de l'EBOOT. Les jalons, la fin du journal et la cause de sortie permettent de distinguer un démarrage, une limite de test et un échec. L'artefact du workflow public est celui de l'exemple PS2RC.
 
+Le mode expérimental `--psp-software-half` dessine à 240 × 136 et agrandit l’image à 480 × 272 avec le GE. Il réduit le coût du dessin logiciel en échange d’une image moins détaillée. GitHub Actions vérifie le tampon d’affichage sur un exemple synthétique.
+
 Ajouter `--psp-software --frames 12` pour refaire l'essai des premières images du menu avec le rasteriseur logiciel PSP. Avec `results=1`, PS2RC enregistre une capture `shot_*_results.bmp` lors de la sortie du test. Un scénario de commandes PSP peut être fourni avec `--pad '0.18-0.24:0020,0.32-0.48:4000'`. La configuration du paquet contient alors une pression sur Droite, puis sur Croix, en temps virtuel.
 
 Pour vérifier le moteur du jeu seul, ajouter `--psp-headless --frames 980` et fournir la séquence ci-dessous à `--pad`. L'essai réussi s'arrête à la limite prévue avec `result=main_loop` et un nombre positif de mises à jour. Ce jalon permet de vérifier le chargement de la carte séparément de son affichage.

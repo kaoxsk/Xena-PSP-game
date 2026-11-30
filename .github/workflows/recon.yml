@@ -41,6 +41,7 @@ jobs:
           git -C upstream apply "$PWD/patches/ps2rc-gs-live.patch"
           git -C upstream apply "$PWD/patches/ps2rc-gs-device.patch"
           git -C upstream apply "$PWD/patches/ps2rc-idle-wait.patch"
+          git -C upstream apply "$PWD/patches/ps2rc-pad-wire-order.patch"
           cd upstream
           bash games/example/build_elf.sh
       - name: Check ISO extraction, Linux boot and graphics capture

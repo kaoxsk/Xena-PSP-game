@@ -22,6 +22,7 @@ ram_end_psp = 0x01C00000
 main_loop = ""
 cfg = "ps2rc.cfg"
 psp_module = "PS2RC_54541"
+pad_wire_order = true
 
 [translate]
 variant = "v0"

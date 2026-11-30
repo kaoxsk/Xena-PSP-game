@@ -37,7 +37,9 @@ jobs:
           git -C upstream apply "$PWD/patches/ps2rc-gs-capture.patch"
           cd upstream
           bash games/example/build_elf.sh
-      - name: Check ISO analysis, extraction and Linux boot
+      - name: Check ISO extraction, Linux boot and graphics capture
+        env:
+          PS2RC_TEST_GS_CAPTURE: '1'
         run: |
           export PS2RC_ROOT="$PWD/upstream"
           export PYTHONPATH="$PWD:$PS2RC_ROOT"

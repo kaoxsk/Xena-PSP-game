@@ -12,7 +12,7 @@ Le projet vise le disque européen SLES-54541 PAL 1.02 pour PPSSPP sur iOS en mo
 - Le module IOP du système de fichiers RenderWare est recompilé depuis le disque dans l'espace privé. Il répond aux appels RPC testés. Le prototype transfère les données et signale la fin de lecture au programme PS2. Le jeu configure le mode PAL et lance des transferts GIF et VIF.
 - Le prototype Linux relie le module audio à un modèle SPU2 et fait avancer ses minuteries avec le temps virtuel. Après adaptation de l'interruption du compteur matériel EE, le jeu a chargé les ressources de l'interface, les scripts de démarrage et la première carte.
 - Un essai privé borné à 60 secondes virtuelles a compté 2 078 appels à la routine de mise à jour de la scène et confirmé que le jeu lisait des pressions simulées pendant cette phase.
-- Le prototype privé rejoue les transferts VIF1 et exécute un sous-ensemble du microcode VU1 pour obtenir les sommets envoyés au GS. Un rendu logiciel hors ligne a produit des images lisibles du choix de langue et de l'invite de création d'une sauvegarde. Le rendu de la scène complète, l'audio et le fonctionnement sur PSP restent à valider.
+- Le prototype privé rejoue les transferts VIF1 et exécute un sous-ensemble du microcode VU1 pour obtenir les sommets envoyés au GS. Le rendu logiciel hors ligne affiche le choix de langue, l'invite de création d'une sauvegarde et des éléments de l'interface après chargement de la carte, avec des textures directes et à palette. Le rendu en temps réel, l'audio et le fonctionnement sur PSP restent à valider.
 
 ## Analyse privée sur Codex Cloud
 
@@ -31,7 +31,7 @@ Avec `--extract` et un nouveau dossier, le script extrait les fichiers, conserve
 
 `patches/ps2rc-gs-capture.patch` s'applique à la révision PS2RC indiquée ci-dessus avant la compilation du runtime hôte. Pour enregistrer les entrées du GS et du VIF1, lancer le runtime avec `PS2RC_GS_CAPTURE` pointant vers un nouveau fichier `.ps2g` dans l'espace privé. `PS2RC_GS_LAST_FRAME` fixe la dernière image à capturer et vaut 1 024 par défaut. La capture s'arrête sur une erreur explicite si elle dépasse 48 Mio. Garder les traces et les images dans l'espace privé, car elles peuvent contenir des textures, du microcode et d'autres données du jeu.
 
-`python3 tools/gs_trace.py /chemin/prive/trace.ps2g` lit les paquets GIF directs et établit les comptes des commandes VIF1, des écritures de sommets et des transferts de textures. `--through-frame` borne ce relevé. Ce décodeur ne lance pas le microcode vectoriel. Le workflow public compile le support de capture et vérifie le décodeur à partir de paquets synthétiques.
+`python3 tools/gs_trace.py /chemin/prive/trace.ps2g` lit les paquets GIF directs et établit les comptes des commandes VIF1, des écritures de sommets et des transferts de textures. `--through-frame` borne ce relevé. Ce décodeur ne lance pas le microcode vectoriel. Le workflow public enregistre et relit un transfert graphique synthétique, puis vérifie la compilation PSP de l'exemple public.
 
 ## Décisions de portage à valider sur le disque
 

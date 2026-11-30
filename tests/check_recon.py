@@ -5,14 +5,34 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from ps2rc.convert.disc import DiscFile, SECTOR, synthetic_meta
 from ps2rc.pack import Pack
 
 from tools.recon import DVP_OVERLAY_TYPE, check_host_boot, executable_section_kind, host_test, instruction_summary, prepare
+from tools.gs_trace import Stats, replay
 
 
 EXAMPLE_ELF = Path(os.environ["EXAMPLE_ELF"])
+GS_PACK_BOOT_MODULE = """\
+#include "hle.h"
+
+void hle_pack_frame_tick(void)
+{
+    static int sent;
+    if (sent)
+        return;
+    sent = 1;
+    const R5900Reg128 gif[] = {
+        {.d = {0x1000000000008002ull, 0xE}},  /* two packed address/data writes */
+        {.d = {0x14, 0}},                     /* textured triangle strip */
+        {.d = {0x00200010, 5}},               /* XYZ2 */
+    };
+    for (unsigned i = 0; i < sizeof gif / sizeof gif[0]; i++)
+        hle_mem_write128(NULL, 0x10006000u, &gif[i]);
+}
+"""
 
 
 def write_image(path, elf, version="1.02"):
@@ -101,8 +121,23 @@ class ReconTest(unittest.TestCase):
             example_pack = Path(os.environ["PS2RC_ROOT"]) / "games/example"
             (pack / "hooks.def").write_bytes((example_pack / "hooks.def").read_bytes())
             profile = pack / "pack.toml"
-            profile.write_text(profile.read_text().replace('main_loop = ""', 'main_loop = "example_frame"'))
-            host_test(work, pack, jobs=2)
+            settings = profile.read_text().replace('main_loop = ""', 'main_loop = "example_frame"')
+            test_capture = os.environ.get("PS2RC_TEST_GS_CAPTURE") == "1"
+            if test_capture:
+                (pack / "test_src").mkdir()
+                (pack / "test_src/gs_smoke.c").write_text(GS_PACK_BOOT_MODULE)
+                settings = settings.replace("[build]\n", '[build]\nsources = ["test_src"]\n')
+            profile.write_text(settings)
+            capture = work / "test.ps2g"
+            extra_env = {"PS2RC_GS_CAPTURE": str(capture), "PS2RC_GS_LAST_FRAME": "1024"} if test_capture else {}
+            with patch.dict(os.environ, extra_env):
+                host_test(work, pack, jobs=2)
+            if test_capture:
+                stats = Stats()
+                with capture.open("rb") as stream:
+                    replay(stream, stats)
+                self.assertEqual(stats.registers[3, 5], 1)
+                self.assertEqual(stats.draws[4, 1], 1)
             boot = (work / "boot.log").read_text()
             self.assertIn("MILESTONE example_frame", boot)
             self.assertIn("state 90afa006 000006ea c069b4d7 00011242 fffff8da", boot)

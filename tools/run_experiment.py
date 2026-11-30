@@ -169,6 +169,7 @@ def main():
     graphics = parser.add_mutually_exclusive_group()
     graphics.add_argument("--psp-software", action="store_true", help="Afficher le diagnostic PSP via le rasteriseur logiciel")
     graphics.add_argument("--psp-headless", action="store_true", help="Tester le moteur PSP sans traiter les commandes graphiques")
+    parser.add_argument("--psp-render-from", type=int, help="Différer le dessin PSP jusqu’à cette image pour un diagnostic")
     parser.add_argument("--capture", action="store_true", help="Capturer les commandes graphiques sous Linux")
     args = parser.parse_args()
     try:
@@ -185,8 +186,11 @@ def main():
             raise ValueError("Choisir un dossier de travail hors d'un dépôt Git.")
         if (args.capture and args.target != "host") or (args.frames is not None and args.frames < 1):
             raise ValueError("La capture est réservée à Linux et la limite d'images doit être positive.")
-        if (args.psp_software or args.psp_headless) and args.target != "psp":
+        has_psp_options = args.psp_software or args.psp_headless or args.psp_render_from is not None
+        if has_psp_options and args.target != "psp":
             raise ValueError("Les options de rendu PSP requièrent la cible psp.")
+        if args.psp_render_from is not None and (args.psp_headless or not 0 <= args.psp_render_from < (args.frames or 120)):
+            raise ValueError("Le début du dessin doit précéder la limite d’images et requiert le rendu PSP.")
         os.umask(0o077)
         work.mkdir(mode=0o700)
         (work / "logs").mkdir()
@@ -212,6 +216,8 @@ def main():
                 stage.extend(("--cfg", "gs_software=1"))
             elif args.psp_headless:
                 stage.extend(("--cfg", "gs_headless=1"))
+            if args.psp_render_from is not None:
+                stage.extend(("--cfg", f"gs_render_from={args.psp_render_from}"))
             if args.pad is not None:
                 stage.extend(("--cfg", f"pad_script={args.pad}"))
             run_logged(work, "stage", stage, source, env, 180)

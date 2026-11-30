@@ -91,9 +91,27 @@ static void indexed_upload(void)
     assert(texture[2] == 0xff808080 && texture[3] == 0xffff0000);
 }
 
+static void wide_texture(void)
+{
+    static unsigned char vram[GS_MEMORY_SIZE];
+    uint16_t pixels[2048] = {[0] = 0x801f, [1] = 0xfc00, [2] = 0x83e0, [1022] = 0xfc00, [1024] = 0x83e0};
+    uint32_t texture[1024];
+    const uint64_t blit = UINT64_C(0xa) << 56 | UINT64_C(16) << 48;
+    const uint64_t tex0 = UINT64_C(1) << 30 | UINT64_C(10) << 26 | UINT64_C(0xa) << 20 | UINT64_C(16) << 14;
+    unsigned width, height, pitch;
+    GsUpload upload;
+    assert(gs_upload_begin(&upload, blit, 0, UINT64_C(2) << 32 | 1024, 0));
+    gs_upload_feed(&upload, vram, pixels, sizeof(pixels));
+    assert(gs_texture_rgba(vram, tex0, UINT64_C(0x80) << 32, texture, 1024, &width, &height, &pitch));
+    assert(width == 512 && height == 2 && pitch == 512);
+    assert(texture[0] == 0xff0000f8 && texture[1] == 0xff00f800);
+    assert(texture[511] == 0xfff80000 && texture[512] == 0xff00f800);
+}
+
 int main(void)
 {
     split_gif();
     split_upload();
     indexed_upload();
+    wide_texture();
 }

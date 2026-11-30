@@ -12,6 +12,7 @@ struct Vif1 {
     size_t remaining, buffered;
     unsigned char payload[4096];
     enum Vu1Status vu_status;
+    int skip_execution;
 };
 
 struct GifOutput {
@@ -56,6 +57,7 @@ Vif1 *vif1_create(Vu1 *vu)
 }
 
 void vif1_destroy(Vif1 *vif) { free(vif); }
+void vif1_set_program_execution(Vif1 *vif, int enabled) { vif->skip_execution = !enabled; }
 unsigned vif1_command(const Vif1 *vif) { return vif->command; }
 enum Vu1Status vif1_vu_status(const Vif1 *vif) { return vif->vu_status; }
 
@@ -99,6 +101,8 @@ static enum Vif1Status start_command(Vif1 *vif, uint32_t word, struct GifOutput 
         unsigned top = vif->tops & 1023;
         vif->alternate ^= 1;
         vif->tops = vif->base + (vif->alternate ? vif->offset : 0);
+        if (vif->skip_execution)
+            break;
         vif->vu_status = vu1_run(vif->vu, command == 0x17 ? -1 : (int)immediate, top,
                                   vif->itops, write_xgkick, out);
         if (vif->vu_status != VU1_OK)

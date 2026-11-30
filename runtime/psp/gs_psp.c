@@ -12,6 +12,7 @@
 #include <pspkernel.h>
 
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 enum { GS_PRIV, GS_VIF1, GS_FRAME, GS_GIF };
@@ -43,6 +44,7 @@ static struct {
     unsigned tw, th, pitch;
     uint64_t cached_tex0, cached_texa;
     unsigned frames, submitted, uploads, missing_textures, ignored_primitives;
+    uint32_t render_from;
     int started, failed, gu_ready, frame_dirty, texture_valid, list_open;
     int software;
     uintptr_t software_vram;
@@ -59,6 +61,8 @@ static int start_receiver(void)
     if (gs.started)
         return !gs.failed;
     gs.started = 1;
+    const char *render_from = hle_cfg_get("gs_render_from");
+    gs.render_from = render_from ? strtoul(render_from, NULL, 10) : 0;
     const char *software = hle_cfg_get("gs_software");
     gs.software = software && strcmp(software, "1") == 0;
     if (gs.software)
@@ -249,6 +253,8 @@ static uint32_t vertex_color(uint32_t rgba, int modulate)
 
 static void queue_primitive(const GsVertex *v, unsigned count, unsigned prim, unsigned ctx)
 {
+    if (hle_frame < gs.render_from)
+        return;
     int textured = (prim & 0x10) != 0;
     GsDrawState state = {
         .tex0 = gs.regs[6 + ctx], .texa = gs.regs[0x3b], .tex1 = gs.regs[0x14 + ctx],
@@ -279,11 +285,17 @@ static void queue_primitive(const GsVertex *v, unsigned count, unsigned prim, un
     }
     gs.batch = state;
     int modulate = textured && ((state.tex0 >> 35) & 3) != 1;
+    int fixed_uv = (prim & 0x100) != 0;
+    float u_scale = gs.tw, v_scale = gs.th;
+    if (fixed_uv) {
+        u_scale /= 1u << ((state.tex0 >> 26) & 15);
+        v_scale /= 1u << ((state.tex0 >> 30) & 15);
+    }
     for (unsigned i = 0; i < count; i++) {
         GsDrawVertex *out = &gs.vertices[gs.count++];
-        float reciprocal = isfinite(v[i].q) && v[i].q != 0 ? 1.f / v[i].q : 1.f;
-        out->u = prim & 0x100 ? v[i].u : v[i].u * reciprocal * gs.tw;
-        out->v = prim & 0x100 ? v[i].v : v[i].v * reciprocal * gs.th;
+        float reciprocal = !fixed_uv && isfinite(v[i].q) && v[i].q != 0 ? 1.f / v[i].q : 1.f;
+        out->u = v[i].u * reciprocal * u_scale;
+        out->v = v[i].v * reciprocal * v_scale;
         out->color = vertex_color(v[i].color, modulate);
         out->x = v[i].x * (WIDTH / (float)GS_SIDE);
         out->y = v[i].y * (HEIGHT / (float)GS_SIDE);
@@ -430,6 +442,7 @@ void hle_pack_gs_data(unsigned stream, const void *data, uint32_t size)
     if (stream == GS_PRIV || (stream == GS_FRAME && !gs.started) || !start_receiver())
         return;
     if (stream == GS_VIF1) {
+        vif1_set_program_execution(gs.vif, hle_frame >= gs.render_from);
         enum Vif1Status status = vif1_feed(gs.vif, data, size, gif_write, NULL);
         if (status != VIF1_OK && gs.last_vif_error != status) {
             LOG("GS PSP: VIF1 status=%d command=%02x VU1 status=%d\n",

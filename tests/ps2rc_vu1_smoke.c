@@ -63,6 +63,7 @@ int ps2rc_vu1_smoke(void)
     const unsigned char bytes[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
     const uint32_t unpack[] = {0x01000301, 0x30000000, 3, 4, 5, 6, 0x6c020010, 9, 10, 11, 12};
     unsigned packets = 0, pos = 0;
+    vif1_set_program_execution(vif, 0);
     int passed = vif1_feed(vif, &direct, sizeof direct, check_direct, &pos) == VIF1_OK &&
         vif1_feed(vif, bytes, 4, check_direct, &pos) == VIF1_OK &&
         vif1_feed(vif, bytes + 4, 12, check_direct, &pos) == VIF1_OK && pos == 16 &&
@@ -71,6 +72,9 @@ int ps2rc_vu1_smoke(void)
         vif1_feed(vif, &upload, sizeof upload, NULL, NULL) == VIF1_OK &&
         vif1_feed(vif, program, 16, NULL, NULL) == VIF1_OK &&
         vif1_feed(vif, program + 2, sizeof program - 16, NULL, NULL) == VIF1_OK &&
+        vif1_feed(vif, &call, sizeof call, check_xgkick, &packets) == VIF1_OK && packets == 0;
+    vif1_set_program_execution(vif, 1);
+    passed = passed &&
         vif1_feed(vif, &call, sizeof call, check_xgkick, &packets) == VIF1_OK && packets == 1 &&
         vu1_pc(vu) == 7 && memcmp(data + 4 * 8, doubled, sizeof doubled) == 0 &&
         data[4 * 9] == 1023 && data[4 * 9 + 1] == 1023 &&

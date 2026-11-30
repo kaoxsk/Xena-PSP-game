@@ -129,16 +129,24 @@ int gs_texture_rgba(const unsigned char *memory, uint64_t tex0, uint64_t texa, u
                     size_t capacity, unsigned *width, unsigned *height, unsigned *pitch)
 {
     unsigned mode = (tex0 >> 20) & 63, base = tex0 & 0x3fff, gs_pitch = (tex0 >> 14) & 63;
-    unsigned w = 1u << ((tex0 >> 26) & 15), h = 1u << ((tex0 >> 30) & 15);
+    unsigned source_width = 1u << ((tex0 >> 26) & 15);
+    unsigned source_height = 1u << ((tex0 >> 30) & 15);
+    if (!supported(mode) || source_width > 1024 || source_height > 1024)
+        return 0;
+    /* The PSP GE accepts at most 512 texels per axis. Keep the source pitch
+     * for GS addressing and reduce only the axes that exceed that limit. */
+    unsigned w = source_width > 512 ? 512 : source_width;
+    unsigned h = source_height > 512 ? 512 : source_height;
     unsigned row = w < 4 ? 4 : w;
-    if (!supported(mode) || w > 512 || h > 512 || row * h > capacity)
+    if (row * h > capacity)
         return 0;
     if ((mode == PSM4 || mode == PSM8) && ((tex0 >> 51) & 31))
         return 0;
     unsigned clut = (tex0 >> 37) & 0x3fff;
+    unsigned x_step = source_width / w, y_step = source_height / h;
     for (unsigned y = 0; y < h; y++) {
         for (unsigned x = 0; x < w; x++) {
-            unsigned addr = offset(mode, base, gs_pitch, x, y);
+            unsigned addr = offset(mode, base, gs_pitch, x * x_step, y * y_step);
             uint32_t color;
             if (mode == PSM32) {
                 memcpy(&color, memory + (addr >> 1), sizeof color);

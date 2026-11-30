@@ -11,6 +11,8 @@ enum Vif1Status { VIF1_OK, VIF1_BAD_INPUT, VIF1_UNKNOWN_COMMAND, VIF1_MICROPROGR
 /* The caller owns the VU1 state. Keep it alive until the VIF1 state is destroyed. */
 Vif1 *vif1_create(Vu1 *vu);
 void vif1_destroy(Vif1 *vif);
+/* A diagnostic can suspend MSCAL/MSCNT while continuing to load VIF and DIRECT data. */
+void vif1_set_program_execution(Vif1 *vif, int enabled);
 /* Accepts successive little-endian word blocks, including both halves of split payloads.
  * The GIF callback receives path 1 (XGKICK) or path 2 (DIRECT). Return nonzero to accept data. */
 enum Vif1Status vif1_feed(Vif1 *vif, const void *data, size_t size, Vif1Gif gif, void *user);

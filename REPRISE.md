@@ -23,6 +23,8 @@ Ces commandes sont destinées à une session Codex Cloud ou à un autre environn
 
 Le profil attendu contient `hooks.def` pour les appels interceptés, `callbacks.txt` pour les adresses des appels indirects, `mmio.txt` pour les accès matériels et `hle_xena_cd.c` pour les échanges CD/DVD, SIF et IOP. Dans un nouvel espace Codex, il faut fournir ce dossier privé en plus de l'ISO. Le fichier optionnel `wait-loops.toml` contient une table `[[wait]]` par boucle validée. Chaque table donne son `address` dans le code PS2. Si elle fournit un `callback_gp_offset`, l’accélération s’applique uniquement lorsque le pointeur du callback vaut zéro. Avec GitHub seul, l'analyse initiale reste utilisable via `tools/recon.py` et la CI publique reste reproductible.
 
+L'option `--callback-log` accepte un journal privé d'un précédent essai, et peut être fournie plusieurs fois. Elle retrouve les points d'entrée signalés comme manquants par PS2RC et vérifie leur prologue dans l'ELF d'origine avant de les inclure dans la traduction. Les ajouts de cet essai figurent dans `callbacks-from-logs.txt` dans le dossier privé.
+
 ```sh
 python3 -m pip install pyelftools==0.32
 python3 tools/run_experiment.py /chemin/prive/Xena.iso \

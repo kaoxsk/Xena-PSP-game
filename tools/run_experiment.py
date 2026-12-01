@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import pickle
+import re
 import shutil
 import signal
 import subprocess
@@ -16,6 +17,10 @@ UPSTREAM_REV = "8cd56bb6feee32f963d6e430ff0eda85565d1005"
 PATCHES = ("ps2rc-irx-bss.patch", "ps2rc-ee-timers.patch", "ps2rc-gs-capture.patch",
            "ps2rc-gs-live.patch", "ps2rc-gs-device.patch", "ps2rc-idle-wait.patch")
 PROFILE_FILES = ("hooks.def", "mmio.txt", "callbacks.txt", "hle_xena_cd.c")
+MISSING_CALLBACK = re.compile(
+    r"call target ([0-9a-f]{8}) is inside the nop padding of fn_([0-9a-f]{8})"
+    r" - entered there \(discovery: entry \1 missing\)"
+)
 BOOT_PAD = (
     "0.3-0.8:4000,1-1.5:0008,2-2.5:4000,3-3.5:0008,5-5.5:4000,"
     "8-8.5:0008,12-12.5:4000,18-18.5:0008,27-27.5:4000,45-45.5:0008"
@@ -97,7 +102,34 @@ def configure_wait_loops(profile_dir, sources, pack):
     return pack.replace("[runtime]\n", f"[runtime]\nwait_loops = [{table}]\n", 1)
 
 
-def prepare_pack(iso, work, source, env, experiment):
+def callbacks_from_logs(logs, image, code):
+    """Accept logged targets that start with an aligned stack frame and save ra."""
+    entries = set()
+    lo, hi = code
+    for path in logs:
+        with path.open(encoding="utf-8", errors="replace") as stream:
+            for line in stream:
+                match = MISSING_CALLBACK.fullmatch(line.rstrip())
+                if match is None:
+                    continue
+                address, previous = (int(value, 16) for value in match.groups())
+                if address & 3 or not lo <= previous < address < hi or image.word(address - 4):
+                    continue
+                instruction = image.word(address)
+                size = 0x10000 - (instruction & 0xFFFF)
+                if instruction >> 16 != 0x27BD or not 16 <= size <= 4096 or size % 16:
+                    continue
+                for pc in range(address + 4, min(address + 56, hi), 4):
+                    word = image.word(pc)
+                    # sq, sw and sd of the return address at an offset within the frame.
+                    saves_return_address = word >> 26 in (0x1F, 0x2B, 0x3F) and (word >> 16) & 0x3FF == 0x3BF
+                    if saves_return_address and (word & 0xFFFF) < size:
+                        entries.add(address)
+                        break
+    return entries
+
+
+def prepare_pack(iso, work, source, env, experiment, callback_logs):
     sys.path.insert(0, str(source))
     from recon import prepare
     from ps2rc.analysis.functions import discover_functions
@@ -146,11 +178,14 @@ def prepare_pack(iso, work, source, env, experiment):
     settings = tomllib.loads(text)
     elf = work / "disc" / settings["id"]["boot_elf"]
     image = load_elf(str(elf)).stripped()
-    callbacks = [int(number, 16) for number in (experiment / "callbacks.txt").read_text().split()]
-    functions = discover_functions(
-        image, [tuple(settings["memory"]["code"])], extra_seeds=[image.entry, *callbacks],
-    ).functions
-    if any(callback not in functions for callback in callbacks):
+    code = tuple(settings["memory"]["code"])
+    callbacks = {int(number, 16) for number in (experiment / "callbacks.txt").read_text().split()}
+    additional = callbacks_from_logs(callback_logs, image, code) - callbacks
+    if additional:
+        (work / "callbacks-from-logs.txt").write_text("".join(f"{address:08x}\n" for address in sorted(additional)))
+    callbacks |= additional
+    functions = discover_functions(image, [code], extra_seeds=[image.entry, *sorted(callbacks)]).functions
+    if callbacks - functions.keys():
         raise ValueError("Le traducteur n'a pas retrouvé tous les points d'entrée attendus.")
     (work / "functions.pkl").write_bytes(pickle.dumps(functions))
     return pack, elf
@@ -166,6 +201,8 @@ def main():
     parser.add_argument("--jobs", type=int, choices=range(1, 7), default=2)
     parser.add_argument("--frames", type=int)
     parser.add_argument("--pad", help="Séquence de boutons en temps virtuel")
+    parser.add_argument("--callback-log", action="append", type=Path, default=[],
+                        help="Journal privé de PS2RC à vérifier pour retrouver les entrées indirectes")
     graphics = parser.add_mutually_exclusive_group()
     graphics.add_argument("--psp-software", action="store_true", help="Afficher le diagnostic PSP via le rasteriseur logiciel")
     graphics.add_argument("--psp-software-half", action="store_true", help="Dessiner en 240 × 136 puis agrandir l’image PSP")
@@ -201,7 +238,7 @@ def main():
         env = {**os.environ, "PS2RC_WORK": str(work), "PS2RC_DISC": str(work / "disc"),
                "PS2RC_LOCAL": str(work / "local.toml"), "BDIR": str(work / f"build-{args.target}"),
                "PYTHONPATH": str(source), "SPLASH": "0", "MENU": "0"}
-        pack, elf = prepare_pack(iso, work, source, env, experiment)
+        pack, elf = prepare_pack(iso, work, source, env, experiment, args.callback_log)
         if args.target == "prepare":
             print(f"Profil privé préparé dans {pack}.")
             return

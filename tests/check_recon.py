@@ -14,7 +14,7 @@ from ps2rc.pack import Pack
 
 from tools.recon import DVP_OVERLAY_TYPE, check_host_boot, executable_section_kind, host_test, instruction_summary, prepare
 from tools.gs_trace import FRAME_END, Stats, records, replay
-from tools.run_experiment import configure_wait_loops
+from tools.run_experiment import callbacks_from_logs, configure_wait_loops
 
 
 EXAMPLE_ELF = Path(os.environ["EXAMPLE_ELF"])
@@ -52,6 +52,26 @@ def write_image(path, elf, version="1.02"):
 
 
 class ReconTest(unittest.TestCase):
+    def test_callback_log_checks_original_stack_prologue(self):
+        class Image:
+            words = {
+                0x100020: 0x27BDFFD0, 0x100024: 0x7FBF0020,
+                0x10003C: 0x24020001, 0x100040: 0x27BDFFD0, 0x100044: 0x7FBF0020,
+                0x100060: 0x27BDFFD0,
+            }
+
+            def word(self, address):
+                return self.words.get(address, 0)
+
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "session.log"
+            log.write_text("".join(
+                f"call target {address:08x} is inside the nop padding of fn_00100000"
+                f" - entered there (discovery: entry {address:08x} missing)\n"
+                for address in (0x100020, 0x100020, 0x100040, 0x100060, 0x200000)
+            ))
+            self.assertEqual(callbacks_from_logs([log], Image(), (0x100000, 0x100080)), {0x100020})
+
     def test_wait_loops_are_local_and_validated(self):
         text = "[memory]\ncode = [0x100000, 0x108000]\n[runtime]\n"
         with tempfile.TemporaryDirectory() as directory:

@@ -1,6 +1,6 @@
 # Portage expérimental PS2 → PSP
 
-Le projet vise le disque européen SLES-54541 PAL 1.02 pour PPSSPP sur iOS en mode interpréteur. Le prototype PSP affiche le menu « Start a Game » et un essai du moteur a validé ses options jusqu'au chargement de la scène d'introduction dans PPSSPP sur Linux sans JIT.
+Le projet vise le disque européen SLES-54541 PAL 1.02 pour PPSSPP sur iOS en mode interpréteur. Le prototype PSP affiche le menu « Start a Game ». Dans PPSSPP sur Linux sans JIT, un essai avec le rendu désactivé a passé le menu et l'introduction, chargé le premier niveau et exécuté sa boucle de mise à jour.
 
 [Guide de reprise et de reconstruction privée](REPRISE.md)
 

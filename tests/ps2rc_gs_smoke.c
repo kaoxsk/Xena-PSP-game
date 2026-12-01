@@ -1,8 +1,10 @@
 /* A synthetic texture and sprite sent through the MMIO GIF FIFO. */
 #include "hle.h"
 
+void hle_mem_write(R5900Ctx *cpu, uint32_t address, int size, uint64_t value);
 void hle_mem_write128(R5900Ctx *cpu, uint32_t address, const R5900Reg128 *value);
 void hle_gs_frame_end(void);
+int hle_pack_gs_enabled(void);
 
 static void gif(uint64_t low, uint64_t high)
 {
@@ -22,6 +24,14 @@ static uint64_t xy(unsigned x, unsigned y)
 
 void ps2rc_gs_smoke(void)
 {
+    if (!hle_pack_gs_enabled()) {
+        /* A disabled graphics receiver must not inspect this VIF1 payload. */
+        hle_mem_write(NULL, 0x10009010, 4, 0x02000000);
+        hle_mem_write(NULL, 0x10009020, 4, 1);
+        hle_mem_write(NULL, 0x10009000, 4, 0x101);
+        return;
+    }
+
     /* Fill the first buffer with green. The pixel checks read the second frame. */
     registers(6);
     gif(1, 0x1a);

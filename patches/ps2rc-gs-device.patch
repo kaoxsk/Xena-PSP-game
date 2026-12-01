@@ -12,17 +12,18 @@
  static FILE *graphics_trace;
  static unsigned graphics_frame_limit;
  static int graphics_trace_initialized, graphics_streaming;
-@@ -278,6 +278,26 @@
+@@ -278,6 +278,27 @@
              hle_die(NULL, "cannot flush the live GS stream");
      }
  }
 +
 +#else
 +void hle_pack_gs_data(unsigned stream, const void *data, uint32_t size) __attribute__((weak));
++int hle_pack_gs_enabled(void) __attribute__((weak));
 +
 +static int graphics_trace_active(void)
 +{
-+    return hle_pack_gs_data != NULL;
++    return hle_pack_gs_data && (!hle_pack_gs_enabled || hle_pack_gs_enabled());
 +}
 +
 +static void graphics_record(enum GraphicsStream stream, const void *data, uint32_t size)
@@ -39,7 +40,7 @@
 
  static void graphics_record_dma(enum GraphicsStream stream, uint32_t address, uint32_t count)
  {
-@@ -342,7 +362,6 @@
+@@ -342,7 +363,6 @@
      }
      hle_die(NULL, "graphics DMA chain exceeded 8192 tags");
  }
@@ -47,7 +48,7 @@
 
  static uint64_t tagword(uint32_t a)
  {
-@@ -361,10 +380,8 @@
+@@ -361,10 +381,8 @@
      int mode = (chcr >> 2) & 3;
      dma_kicks[ch]++;
      VVLOG("DMA kick %s chcr %08x madr %08x qwc %x tadr %08x sadr %08x\n", chan_name[ch], chcr, madr, qwc, tadr, sadr);
@@ -58,7 +59,7 @@
      if (ch == 9) {                                   /* toSPR */
          if (mode == 0) {
              spr_copy_to(sadr, madr, qwc);
-@@ -616,12 +633,10 @@
+@@ -616,12 +634,10 @@
      }
      if (pa >= 0x12000000u && pa < 0x12002000u) {
          uint32_t off = pa & 0x1FFF;
@@ -71,7 +72,7 @@
          if ((off & ~7u) == 0x1000) {                 /* CSR: write 1 clears SIGNAL/FINISH/HSINT/VSINT/EDWINT */
              hle_gs_csr &= ~((uint32_t)v & 0x1Fu);
              if (v & 0x200) LOG("GS CSR reset\n");
-@@ -749,10 +764,8 @@
+@@ -749,10 +765,8 @@
      hle_plat_note_mmio(ra, a);
      hle_stat_mmio++;
      uint32_t pa = (a >> 28) >= 0xA ? a & 0x1FFFFFFFu : a;

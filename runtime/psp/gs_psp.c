@@ -473,14 +473,19 @@ static void present(void)
     gs.frame_dirty = 0;
 }
 
-void hle_pack_gs_data(unsigned stream, const void *data, uint32_t size)
+int hle_pack_gs_enabled(void)
 {
     static int headless = -1;
     if (headless < 0) {
         const char *option = hle_cfg_get("gs_headless");
         headless = option && strcmp(option, "1") == 0;
     }
-    if (headless)
+    return !headless;
+}
+
+void hle_pack_gs_data(unsigned stream, const void *data, uint32_t size)
+{
+    if (!hle_pack_gs_enabled())
         return;
     if (stream == GS_PRIV || (stream == GS_FRAME && !gs.started) || !start_receiver())
         return;
